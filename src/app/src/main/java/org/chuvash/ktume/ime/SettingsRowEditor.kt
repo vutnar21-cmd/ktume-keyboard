@@ -68,6 +68,8 @@ internal fun SettingsRowEditor(
         Spacer(modifier = Modifier.height(8.dp))
 
         val langRows = prefs.rowsFor(editingLang)
+        val used = langRows.flatten().toSet()
+        val nextCandidate = KeyboardLayouts.getCandidatePool(editingLang).firstOrNull { it !in used }
 
         langRows.forEachIndexed { rIdx, rowList ->
             Column(
@@ -101,28 +103,38 @@ internal fun SettingsRowEditor(
                                 }
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.height(30.dp)
+                            modifier = Modifier.heightIn(min = 32.dp)
                         ) {
-                            Text("− Убрать", fontSize = 11.sp, fontFamily = KesjeFontFamily)
+                            Text(
+                                "− Убрать",
+                                fontSize = 11.sp,
+                                fontFamily = KesjeFontFamily,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                         FilledTonalButton(
                             onClick = {
-                                if (rowList.size < 12) {
+                                if (rowList.size < 12 && nextCandidate != null) {
                                     val mut = langRows.map { it.toMutableList() }.toMutableList()
-                                    val used = mut.flatten().toSet()
-                                    val next = KeyboardLayouts.getCandidatePool(editingLang)
-                                        .firstOrNull { it !in used } ?: "ӑ"
-                                    mut[rIdx].add(next)
+                                    mut[rIdx].add(nextCandidate)
                                     val map = prefs.customRowsByLang.toMutableMap()
                                     map[editingLang] = mut
                                     savePrefs(prefs.copy(customRowsByLang = map))
                                     onSelectedCellChange(rIdx to mut[rIdx].lastIndex)
                                 }
                             },
+                            enabled = rowList.size < 12 && nextCandidate != null,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.height(30.dp)
+                            modifier = Modifier.heightIn(min = 32.dp)
                         ) {
-                            Text("+ Добавить", fontSize = 11.sp, fontFamily = KesjeFontFamily)
+                            Text(
+                                "+ Добавить",
+                                fontSize = 11.sp,
+                                fontFamily = KesjeFontFamily,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }

@@ -92,7 +92,8 @@ internal fun AlphaSymbolRows(
     onGestureTick: () -> Unit,
     onCommitChar: (String) -> Unit,
     onBackspace: () -> Unit,
-    onDeleteWord: () -> Unit
+    onDeleteWord: () -> Unit,
+    onBackspaceRepeat: () -> Unit = onBackspace
 ) {
     activeRows.forEachIndexed { rowIndex, rowKeys ->
         val isMiddleNineRow = (rowIndex == 1 && rowKeys.size == 9 && activeRows.first().size == 10)
@@ -116,6 +117,11 @@ internal fun AlphaSymbolRows(
                         isAccent = shiftState == ShiftState.CAPS_LOCK,
                         gapPadH = hPad,
                         gapPadV = vPad,
+                        stateDesc = when (shiftState) {
+                            ShiftState.OFF -> "Выключен"
+                            ShiftState.ONCE -> "Заглавная"
+                            ShiftState.CAPS_LOCK -> "Caps Lock"
+                        },
                         modifier = Modifier.weight(1.35f),
                         onClick = onToggleShift
                     )
@@ -176,7 +182,8 @@ internal fun AlphaSymbolRows(
                     gapPadV = vPad,
                     modifier = Modifier.weight(1.35f),
                     onTapBackspace = onBackspace,
-                    onSwipeDeleteWord = onDeleteWord
+                    onSwipeDeleteWord = onDeleteWord,
+                    onRepeatBackspace = onBackspaceRepeat
                 )
             }
         }
@@ -219,6 +226,7 @@ internal fun KeyboardBottomBar(
             isActive = keyboardMode != KeyboardMode.LETTERS,
             gapPadH = padH,
             gapPadV = padV,
+            stateDesc = if (keyboardMode == KeyboardMode.LETTERS) "Буквы" else "Символы",
             modifier = Modifier.weight(1.25f),
             onClick = onToggleSymbolsMode
         )
@@ -246,6 +254,7 @@ internal fun KeyboardBottomBar(
                 isActive = showLangMenuPopup,
                 gapPadH = padH,
                 gapPadV = padV,
+                longClickLabel = "Меню раскладок",
                 modifier = Modifier.weight(0.95f),
                 onLongClick = onGlobeLongClick,
                 onClick = onGlobeClick,

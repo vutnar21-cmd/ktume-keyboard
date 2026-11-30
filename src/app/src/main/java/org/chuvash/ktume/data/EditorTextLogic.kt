@@ -2,6 +2,7 @@ package org.chuvash.ktume.data
 
 import android.view.inputmethod.EditorInfo
 import java.text.BreakIterator
+import java.text.Normalizer
 import org.chuvash.ktume.BuildConfig
 
 /**
@@ -42,15 +43,21 @@ internal object EditorTextLogic {
         'ÿ' to 'ӳ', 'Ÿ' to 'Ӳ',
         'ŭ' to 'ӳ', 'Ŭ' to 'Ӳ'
     )
-    private val LETTER_RUN = Regex("\\p{L}+")
+    private val WORD_REGEX = Regex("[\\p{L}\\p{M}]+")
 
     /**
-     * Конвертер «ложной латиницы» (`ă, ĕ, ç, ÿ, ŭ → ӑ, ӗ, ҫ, ӳ`) только внутри слов, где уже есть кириллица
-     * («Чăваш» → «Чӑваш»). Латинские слова («garçon», «Çăvaş») остаются без изменений.
+     * Приводит строку к NFC (склеивает NFD-диакритику вроде `а + ◌̆ → ӑ`) и конвертирует «ложную латиницу»
+     * (`ă, ĕ, ç, ÿ, ŭ → ӑ, ӗ, ҫ, ӳ`) только внутри слов, где уже есть кириллица («Чăваш» → «Чӑваш»).
+     * Латинские слова («garçon», «Çăvaş») остаются без изменений.
      */
     fun normalizeChuvashUnicode(input: String): String {
-        if (input.none { it in FALSE_LATIN_TO_CYRILLIC }) return input
-        return LETTER_RUN.replace(input) { match ->
+        val normalized = if (Normalizer.isNormalized(input, Normalizer.Form.NFC)) {
+            input
+        } else {
+            Normalizer.normalize(input, Normalizer.Form.NFC)
+        }
+        if (normalized.none { it in FALSE_LATIN_TO_CYRILLIC }) return normalized
+        return WORD_REGEX.replace(normalized) { match ->
             val word = match.value
             val hasCyrillic = word.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.CYRILLIC }
             if (hasCyrillic) word.map { FALSE_LATIN_TO_CYRILLIC[it] ?: it }.joinToString("") else word
@@ -95,6 +102,36 @@ internal object EditorTextLogic {
         return if (len <= 0 || len > text.length) "" else text.substring(0, text.length - len)
     }
 
+    /**
+     * Сдвигает позицию курсора [cursor] на [delta] графемных кластеров (UTF-16 index) вперёд/назад,
+     * не разрывая суррогатные пары и ZWJ-эмодзи.
+     */
+    fun stepCursorByGrapheme(text: String, cursor: Int, delta: Int): Int {
+        val len = text.length
+        var pos = cursor.coerceIn(0, len)
+        if (delta == 0 || len == 0) return pos
+        return try {
+            val iterator = BreakIterator.getCharacterInstance()
+            iterator.setText(text)
+            if (delta > 0) {
+                repeat(delta) {
+                    if (pos >= len) return len
+                    val next = iterator.following(pos)
+                    pos = if (next == BreakIterator.DONE) len else next
+                }
+            } else {
+                repeat(-delta) {
+                    if (pos <= 0) return 0
+                    val prev = iterator.preceding(pos)
+                    pos = if (prev == BreakIterator.DONE) 0 else prev
+                }
+            }
+            pos.coerceIn(0, len)
+        } catch (_: Exception) {
+            (pos + delta).coerceIn(0, len)
+        }
+    }
+
     /** Извлекает текущее набираемое слово непосредственно перед курсором из контекста редактора. */
     fun extractCurrentWordBeforeCursor(beforeCursor: String): String {
         if (beforeCursor.isEmpty()) return ""
@@ -119,11 +156,12 @@ internal object EditorTextLogic {
         if (beforeCursor.endsWith("\r\n")) return 2
         if (beforeCursor.endsWith("\n")) return 1
         val lineBefore = beforeCursor.substringAfterLast('\n')
-        val trimmedLine = lineBefore.trimEnd { it == ' ' || it == '\t' }
+        val isHorizontalWs: (Char) -> Boolean = { it == ' ' || it == '\t' || it == '\u00A0' }
+        val trimmedLine = lineBefore.trimEnd(isHorizontalWs)
         val rawLen = if (trimmedLine.isEmpty()) {
             lineBefore.length
         } else {
-            val lastWs = trimmedLine.indexOfLast { it == ' ' || it == '\t' }
+            val lastWs = trimmedLine.indexOfLast(isHorizontalWs)
             if (lastWs == -1) lineBefore.length else lineBefore.length - lastWs - 1
         }
         return if (rawLen == beforeCursor.length && rawLen > 1 && beforeCursor[0].isLowSurrogate()) {

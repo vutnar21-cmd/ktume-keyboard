@@ -26,7 +26,15 @@ class AutocorrectorTest {
         )
     )
     private val cv = WordTrie.build(
-        mapOf("ҫак" to 50000, "вӑл" to 80000, "вӗсем" to 30000, "пирӗн" to 20000, "сак" to 100)
+        mapOf(
+            "ҫак" to 50000,
+            "ҫав" to 50000,
+            "ӑна" to 40000,
+            "вӑл" to 80000,
+            "вӗсем" to 30000,
+            "пирӗн" to 20000,
+            "сак" to 100
+        )
     )
     // Маленькие словари нерепрезентативны для порога «редкое верное слово»: проверяем его отдельно
     private val corrector = Autocorrector(
@@ -109,6 +117,12 @@ class AutocorrectorTest {
     fun chuvashDiacriticsAreRestored() {
         assertEquals("вӗсем", fix("весем", lang = "cv"))
         assertEquals("пирӗн", fix("пирен", lang = "cv"))
+        // 3-буквенные слова с чувашской диакритикой на 1-й позиции (цена правки = 1)
+        assertEquals("ҫав", fix("сав", lang = "cv"))
+        assertEquals("ӑна", fix("ана", lang = "cv"))
+        assertEquals(1, cv.search("сав", maxCost = 1, costs).firstOrNull { it.word == "ҫав" }?.cost)
+        assertEquals(1, cv.search("ана", maxCost = 1, costs).firstOrNull { it.word == "ӑна" }?.cost)
+        assertEquals(1, cv.search("сак", maxCost = 1, costs).firstOrNull { it.word == "ҫак" }?.cost)
     }
 
     @Test
@@ -124,10 +138,24 @@ class AutocorrectorTest {
     fun neverSubstitutesOffensiveWords() {
         assertNull(fix("пизза"))       // ближайшее частое — обсценное: не подставляем
         assertTrue(Autocorrector.isOffensive("пизда"))
+        assertTrue(Autocorrector.isOffensive("разъебать"))
+        assertTrue(Autocorrector.isOffensive("объебал"))
+        assertTrue(Autocorrector.isOffensive("отъебись"))
+        assertTrue(Autocorrector.isOffensive("ахуеть"))
+        assertTrue(Autocorrector.isOffensive("ахуенный"))
+        assertFalse(Autocorrector.isOffensive("бляха"))
         assertFalse(Autocorrector.isOffensive("мандарин"))
         assertFalse(Autocorrector.isOffensive("страхуют"))
         assertFalse(Autocorrector.isOffensive("корабля"))
         assertFalse(Autocorrector.isOffensive("небо"))
+
+        // Фильтрация обсценного кандидата даже в не-ru словаре
+        val cvWithOffensive = WordTrie.build(mapOf("пизда" to 9000, "ҫак" to 50000))
+        val cvCorrector = Autocorrector(
+            listOf(Autocorrector.LanguageDictionary("cv", cvWithOffensive)),
+            Autocorrector.Tuning(minGain = 0.0)
+        )
+        assertNull(cvCorrector.correct("пизза", "cv", emptySet(), costs))
     }
 
     @Test
@@ -155,6 +183,10 @@ class AutocorrectorTest {
         assertEquals("нибуть", Autocorrector.extractCorrectableWord("кто-нибуть"))
         assertNull(Autocorrector.extractCorrectableWord("#превет"))
         assertNull(Autocorrector.extractCorrectableWord("site.ru/превет"))
+        assertNull(Autocorrector.extractCorrectableWord("site.превет"))
+        assertNull(Autocorrector.extractCorrectableWord("tag:превет"))
+        assertNull(Autocorrector.extractCorrectableWord("сайт.превет"))
+        assertNull(Autocorrector.extractCorrectableWord("тег:превет"))
         assertNull(Autocorrector.extractCorrectableWord("user@превет"))
         assertNull(Autocorrector.extractCorrectableWord("2превет"))
         assertNull(Autocorrector.extractCorrectableWord("превет "))
@@ -237,8 +269,9 @@ class AutocorrectorTest {
         assertNull(fix("Иван"))
         assertNull(fix("Азамат"))
         assertNull(fix("роман"))
-        // Личный словарь отключает автозаглавную имени
+        // Личный словарь отключает автозаглавную имени (и для прямого совпадения, и для исправленной опечатки)
         assertNull(fix("иван", personal = setOf("иван")))
+        assertEquals("иван", fix("ивна", personal = setOf("иван")))
 
         // Полный цикл с откатом через ⌫
         val session = AutocorrectSession()

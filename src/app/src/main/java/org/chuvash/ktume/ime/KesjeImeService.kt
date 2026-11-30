@@ -4,6 +4,7 @@ import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
@@ -12,9 +13,13 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputMethodSubtype
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.*
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
@@ -24,6 +29,7 @@ import org.chuvash.ktume.data.*
 import org.chuvash.ktume.data.autocorrect.AutocorrectEngine
 import org.chuvash.ktume.data.autocorrect.AutocorrectSession
 import org.chuvash.ktume.data.autocorrect.Autocorrector
+import org.chuvash.ktume.ui.theme.KesjePalettes
 
 /**
  * Единое воспроизведение звука нажатия клавиши с учётом системной громкости `STREAM_MUSIC`,
@@ -76,6 +82,9 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
     }
 
     private var lastFieldSignature: String? = null
+    private var lastAutoCapContextKey: String? = null
+    private var expectingSelectionChange = false
+    private var sessionBumpedInStartInput = false
 
     /** Автозамена в текущем поле: исправление по разделителю и откат первым `⌫`. */
     private val autocorrect = AutocorrectSession()
@@ -89,7 +98,16 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
 
     private fun computeFieldSignature(info: EditorInfo?): String {
         if (info == null) return ""
-        return "${info.packageName}:${info.fieldId}:${info.inputType}:${info.imeOptions}"
+        return "${info.packageName}:${info.fieldId}:${info.inputType}:${info.imeOptions}:${info.actionId}:${info.hintText}:${info.label}"
+    }
+
+    private fun moveLifecycleToResumed() {
+        if (lifecycleRegistry.currentState < Lifecycle.State.STARTED) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        }
+        if (lifecycleRegistry.currentState < Lifecycle.State.RESUMED) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
@@ -97,33 +115,44 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
         val sig = computeFieldSignature(attribute)
         val fieldChanged = sig != lastFieldSignature
         lastFieldSignature = sig
-        updateEditorContextState(attribute)
         // В Jetpack Compose все поля одного экрана делят общий AndroidComposeView и переключаются
         // через restartInput (restarting = true), поэтому учитываем и смену сигнатуры EditorInfo.
         if (!restarting || fieldChanged) {
+            lastAutoCapContextKey = null
+            expectingSelectionChange = false
             PreferencesState.inputSessionId.value++
             autocorrect.reset()
+            sessionBumpedInStartInput = true
+        } else {
+            sessionBumpedInStartInput = false
         }
+        updateEditorContextState(attribute)
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        if (keyboardView != null && lifecycleRegistry.currentState == Lifecycle.State.STARTED) {
-            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        if (keyboardView != null) {
+            moveLifecycleToResumed()
         }
         val sig = computeFieldSignature(info)
         val fieldChanged = sig != lastFieldSignature
         lastFieldSignature = sig
-        updateEditorContextState(info)
-        if (!restarting || fieldChanged) {
+        if (fieldChanged || (!restarting && !sessionBumpedInStartInput)) {
+            lastAutoCapContextKey = null
+            expectingSelectionChange = false
             PreferencesState.inputSessionId.value++
             autocorrect.reset()
         }
+        sessionBumpedInStartInput = false
+        updateEditorContextState(info)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         if (lifecycleRegistry.currentState == Lifecycle.State.RESUMED) {
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        }
+        if (lifecycleRegistry.currentState == Lifecycle.State.STARTED) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         }
         super.onFinishInputView(finishingInput)
     }
@@ -137,8 +166,14 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
         candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        // Выделение текста — не продолжение набора: откат автозамены по ⌫ больше не уместен
-        if (newSelStart != newSelEnd) autocorrect.cancelPending()
+        // Выделение или внешний перенос курсора — не продолжение набора: сбрасываем ожидание отката
+        val selectionActive = newSelStart != newSelEnd
+        val externalMove = !expectingSelectionChange && (oldSelStart != newSelStart || oldSelEnd != newSelEnd)
+        if (selectionActive || externalMove) {
+            autocorrect.cancelPending()
+            PreferencesState.externalSelectionVersion.value++
+        }
+        expectingSelectionChange = false
         updateEditorContextState()
     }
 
@@ -153,7 +188,8 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
 
         val ic = currentInputConnection
         val capFlags = KeyboardLayouts.resolveEditorCapFlags(inputType)
-        val beforeSeq = ic?.getTextBeforeCursor(64, 0)
+        PreferencesState.isCapCharacters.value = (capFlags and EditorInfo.TYPE_TEXT_FLAG_CAP_CHARACTERS) != 0
+        val beforeSeq = runCatching { ic?.getTextBeforeCursor(64, 0) }.getOrNull()
         val afterSeq = runCatching { ic?.getTextAfterCursor(64, 0) }.getOrNull()
         val before = beforeSeq?.toString().orEmpty()
         val after = afterSeq?.toString().orEmpty()
@@ -163,8 +199,15 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
             beforeSeq != null -> KeyboardLayouts.shouldAutoCapitalize(before, after, capFlags)
             else -> runCatching { (ic?.getCursorCapsMode(capFlags) ?: 0) != 0 }.getOrDefault(false)
         }
+        val ctxKey = "$capFlags|${before.takeLast(8)}|${after.take(8)}"
+        val shouldBumpVersion = explicitInfo != null ||
+            ctxKey != lastAutoCapContextKey ||
+            PreferencesState.shouldAutoCapitalize.value != autoCap
         PreferencesState.shouldAutoCapitalize.value = autoCap
-        PreferencesState.editorContextVersion.value++
+        if (shouldBumpVersion) {
+            PreferencesState.editorContextVersion.value++
+        }
+        lastAutoCapContextKey = ctxKey
     }
 
     /**
@@ -185,6 +228,9 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
 
     /** Подтип IME, о переключении на который мы сами попросили систему (ждём его подтверждения). */
     private var pendingSubtypeLang: KeyboardLang? = null
+    private var pendingSubtypeSetAtMs = 0L
+    /** Внешний подтип, пришедший до окончания стартовой загрузки DataStore. */
+    private var pendingExternalSubtypeLang: KeyboardLang? = null
 
     /** Выставляет системный подтип IME под выбранную раскладку (язык проверки орфографии и подсказок приложений). */
     private fun syncSystemSubtype(lang: KeyboardLang) {
@@ -194,20 +240,38 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
             val imi = imm.enabledInputMethodList.firstOrNull { it.packageName == packageName } ?: return
             val target = imm.getEnabledInputMethodSubtypeList(imi, true)
                 .firstOrNull { KeyboardLang.fromSubtypeTag(it.languageTag) == lang } ?: return
-            if (imm.currentInputMethodSubtype == target) return
+            if (imm.currentInputMethodSubtype == target) {
+                pendingSubtypeLang = null
+                return
+            }
             switchInputMethod(imi.id, target)
             pendingSubtypeLang = lang
+            pendingSubtypeSetAtMs = SystemClock.uptimeMillis()
         } catch (_: Exception) {
         }
     }
 
     override fun onCurrentInputMethodSubtypeChanged(newSubtype: InputMethodSubtype?) {
         super.onCurrentInputMethodSubtypeChanged(newSubtype)
-        val lang = KeyboardLang.fromSubtypeTag(newSubtype?.languageTag) ?: return
+        val lang = KeyboardLang.fromSubtypeTag(newSubtype?.languageTag)
+        if (lang == null) {
+            pendingSubtypeLang = null
+            return
+        }
         val pending = pendingSubtypeLang
         if (pending != null) {
             // Ответ на наш собственный запрос: промежуточные подтипы при быстром переключении 🌐 пропускаем
-            if (lang == pending) pendingSubtypeLang = null
+            if (lang == pending) {
+                pendingSubtypeLang = null
+                return
+            }
+            if (SystemClock.uptimeMillis() - pendingSubtypeSetAtMs <= 700L) {
+                return
+            }
+            pendingSubtypeLang = null
+        }
+        if (!PreferencesRepository.loaded.value) {
+            pendingExternalSubtypeLang = lang
             return
         }
         if (lang.code in PreferencesState.preferences.value.enabledLayouts) {
@@ -221,13 +285,19 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
      */
     private fun findAutocorrection(ic: InputConnection, prefs: KeyboardPreferences, separator: String): Autocorrector.Correction? {
         val inputType = currentInputEditorInfo?.inputType ?: EditorInfo.TYPE_NULL
+        val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
         if (!prefs.autocorrectEnabled || !Autocorrector.isFieldAllowed(inputType) ||
-            !ic.getSelectedText(0).isNullOrEmpty()
+            !selected.isNullOrEmpty()
         ) {
             autocorrect.cancelPending()
             return null
         }
-        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        val after = runCatching { ic.getTextAfterCursor(4, 0)?.toString() }.getOrNull().orEmpty()
+        if (after.firstOrNull()?.isLetter() == true) {
+            autocorrect.cancelPending()
+            return null
+        }
+        val before = runCatching { ic.getTextBeforeCursor(64, 0)?.toString() }.getOrNull().orEmpty()
         return AutocorrectEngine.findCorrection(autocorrect, prefs, before, separator)
     }
 
@@ -243,12 +313,14 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
      */
     private fun revertAutocorrection(ic: InputConnection, prefs: KeyboardPreferences): Boolean {
         if (!autocorrect.hasPendingRevert) return false
-        if (!ic.getSelectedText(0).isNullOrEmpty()) {
+        val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
+        if (!selected.isNullOrEmpty()) {
             autocorrect.cancelPending()
             return false
         }
-        val before = ic.getTextBeforeCursor(256, 0)?.toString().orEmpty()
+        val before = runCatching { ic.getTextBeforeCursor(256, 0)?.toString() }.getOrNull().orEmpty()
         val revert = autocorrect.takeRevert(before) ?: return false
+        expectingSelectionChange = true
         ic.batchEdit {
             deleteSurroundingText(revert.committedTail.length, 0)
             commitText(revert.original + revert.separator, 1)
@@ -258,6 +330,30 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
             PreferencesRepository.addPersonalWord(this, revert.original)
         }
         return true
+    }
+
+    private fun performBackspace(ic: InputConnection, prefs: KeyboardPreferences, allowRevert: Boolean) {
+        if (allowRevert) {
+            if (revertAutocorrection(ic, prefs)) {
+                updateEditorContextState()
+                return
+            }
+        } else {
+            autocorrect.cancelPending()
+        }
+        val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
+        val before = runCatching { ic.getTextBeforeCursor(32, 0)?.toString() }.getOrNull()
+        expectingSelectionChange = true
+        when {
+            !selected.isNullOrEmpty() -> ic.commitText("", 1)
+            // В пустом поле приложение ждёт KEYCODE_DEL: ячейки SMS-кода, «чипы» получателей
+            isRawKeyEditor() || before.isNullOrEmpty() -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            else -> {
+                val deleteLen = KeyboardLayouts.computeLastGraphemeLength(before).coerceAtLeast(1)
+                ic.deleteSurroundingText(deleteLen, 0)
+            }
+        }
+        updateEditorContextState()
     }
 
     /**
@@ -279,8 +375,7 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
     }
 
     override fun onCreateInputView(): View {
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        moveLifecycleToResumed()
 
         val composeView = ComposeView(this).also { view ->
             view.setViewTreeLifecycleOwner(this)
@@ -299,13 +394,37 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
             if (!prefsLoaded) return@setContent
 
             val prefs by PreferencesState.preferences.collectAsState()
+            val palette = remember(prefs.paletteId) { KesjePalettes.byId(prefs.paletteId) }
+            SideEffect {
+                val imeWindow = window?.window ?: return@SideEffect
+                WindowCompat.getInsetsController(imeWindow, imeWindow.decorView)
+                    .isAppearanceLightNavigationBars = !palette.isDark
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    @Suppress("DEPRECATION")
+                    imeWindow.navigationBarColor = palette.boardBg.toArgb()
+                }
+            }
             val shouldAutoCapitalize by PreferencesState.shouldAutoCapitalize.collectAsState()
+            val isCapCharacters by PreferencesState.isCapCharacters.collectAsState()
             val inputSessionId by PreferencesState.inputSessionId.collectAsState()
             val editorContextVersion by PreferencesState.editorContextVersion.collectAsState()
+            val externalSelectionVersion by PreferencesState.externalSelectionVersion.collectAsState()
             val enterKeyAction by PreferencesState.enterKeyAction.collectAsState()
             val preferNumericMode by PreferencesState.preferNumericMode.collectAsState()
             val isPasswordField by PreferencesState.isPasswordField.collectAsState()
             val activeLang by PreferencesState.activeLang.collectAsState()
+
+            LaunchedEffect(prefsLoaded) {
+                val pendingExternal = pendingExternalSubtypeLang
+                if (pendingExternal != null) {
+                    if (pendingExternal.code in PreferencesState.preferences.value.enabledLayouts) {
+                        PreferencesRepository.saveActiveLang(this@KesjeImeService, pendingExternal)
+                    }
+                    pendingExternalSubtypeLang = null
+                } else {
+                    PreferencesState.activeLang.value?.let { syncSystemSubtype(it) }
+                }
+            }
 
             // Словари автозамены грузятся в фоне, только когда автозамена включена
             LaunchedEffect(prefs.autocorrectEnabled, prefs.autocorrectLangs) {
@@ -315,8 +434,10 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
             KeyboardScreen(
                 prefs = prefs,
                 shouldAutoCapitalize = shouldAutoCapitalize,
+                isCapCharacters = isCapCharacters,
                 inputSessionId = inputSessionId,
                 editorContextVersion = editorContextVersion,
+                externalSelectionVersion = externalSelectionVersion,
                 enterKeyAction = enterKeyAction,
                 preferNumericMode = preferNumericMode,
                 isPasswordField = isPasswordField,
@@ -330,24 +451,28 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
                     triggerFeedback(prefs)
                     val ic = currentInputConnection
                     val correction = ic?.let { findAutocorrection(it, prefs, text) }
-                    if (ic != null && correction != null) {
-                        ic.batchEdit {
-                            applyCorrection(correction)
-                            commitText(text, 1)
+                    if (ic != null) {
+                        expectingSelectionChange = true
+                        if (correction != null) {
+                            ic.batchEdit {
+                                applyCorrection(correction)
+                                commitText(text, 1)
+                            }
+                            autocorrect.onCorrectionApplied(correction, text)
+                        } else {
+                            ic.commitText(text, 1)
                         }
-                        autocorrect.onCorrectionApplied(correction, text)
-                    } else {
-                        ic?.commitText(text, 1)
                     }
                     updateEditorContextState()
                 },
                 onReplaceSpaceWithComma = {
                     autocorrect.cancelPending()
                     val ic = currentInputConnection ?: return@KeyboardScreen false
-                    val selected = ic.getSelectedText(0)
-                    val before = ic.getTextBeforeCursor(4, 0)?.toString().orEmpty()
+                    val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
+                    val before = runCatching { ic.getTextBeforeCursor(4, 0)?.toString() }.getOrNull().orEmpty()
                     if (KeyboardLayouts.canReplaceSpaceWithCommaBeforeCursor(before, !selected.isNullOrEmpty())) {
                         triggerFeedback(prefs)
+                        expectingSelectionChange = true
                         ic.batchEdit {
                             deleteSurroundingText(1, 0)
                             commitText(", ", 1)
@@ -361,35 +486,32 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
                 onBackspace = {
                     triggerFeedback(prefs)
                     val ic = currentInputConnection ?: return@KeyboardScreen
-                    if (revertAutocorrection(ic, prefs)) {
-                        updateEditorContextState()
-                        return@KeyboardScreen
-                    }
-                    val selected = ic.getSelectedText(0)
-                    val before = ic.getTextBeforeCursor(16, 0)?.toString()
-                    when {
-                        !selected.isNullOrEmpty() -> ic.commitText("", 1)
-                        // В пустом поле приложение ждёт KEYCODE_DEL: ячейки SMS-кода, «чипы» получателей
-                        isRawKeyEditor() || before.isNullOrEmpty() -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-                        else -> {
-                            val deleteLen = KeyboardLayouts.computeLastGraphemeLength(before).coerceAtLeast(1)
-                            ic.deleteSurroundingText(deleteLen, 0)
-                        }
-                    }
-                    updateEditorContextState()
+                    performBackspace(ic, prefs, allowRevert = true)
+                },
+                onBackspaceRepeat = {
+                    triggerFeedback(prefs)
+                    val ic = currentInputConnection ?: return@KeyboardScreen
+                    performBackspace(ic, prefs, allowRevert = false)
                 },
                 onDeleteWord = {
                     triggerFeedback(prefs)
                     autocorrect.cancelPending()
                     val ic = currentInputConnection ?: return@KeyboardScreen
-                    val selected = ic.getSelectedText(0)
-                    val before = ic.getTextBeforeCursor(64, 0)?.toString()
+                    val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
+                    val before = runCatching { ic.getTextBeforeCursor(256, 0)?.toString() }.getOrNull()
                     when {
-                        !selected.isNullOrEmpty() -> ic.commitText("", 1)
-                        isRawKeyEditor() || before.isNullOrEmpty() -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                        !selected.isNullOrEmpty() -> {
+                            expectingSelectionChange = true
+                            ic.commitText("", 1)
+                        }
+                        isRawKeyEditor() || before.isNullOrEmpty() -> {
+                            expectingSelectionChange = true
+                            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                        }
                         else -> {
                             val charsToDelete = KeyboardLayouts.computeDeleteWordLength(before)
                             if (charsToDelete > 0) {
+                                expectingSelectionChange = true
                                 ic.deleteSurroundingText(charsToDelete, 0)
                             }
                         }
@@ -399,16 +521,36 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
                 onEnter = {
                     triggerFeedback(prefs)
                     val ic = currentInputConnection ?: return@KeyboardScreen
-                    val imeOptions = currentInputEditorInfo?.imeOptions ?: EditorInfo.IME_NULL
+                    val info = currentInputEditorInfo
+                    val imeOptions = info?.imeOptions ?: EditorInfo.IME_NULL
                     val action = KeyboardLayouts.resolveEnterKeyAction(imeOptions)
-                    if (action != EnterKeyAction.NEWLINE || isRawKeyEditor()) autocorrect.cancelPending()
+                    val isMultiLine = ((info?.inputType ?: 0) and (
+                        EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE or EditorInfo.TYPE_TEXT_FLAG_IME_MULTI_LINE
+                    )) != 0
+                    expectingSelectionChange = true
                     when (action) {
-                        EnterKeyAction.SEARCH -> ic.performEditorAction(EditorInfo.IME_ACTION_SEARCH)
-                        EnterKeyAction.SEND -> ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
-                        EnterKeyAction.GO -> ic.performEditorAction(EditorInfo.IME_ACTION_GO)
-                        EnterKeyAction.NEXT -> ic.performEditorAction(EditorInfo.IME_ACTION_NEXT)
-                        EnterKeyAction.DONE -> ic.performEditorAction(EditorInfo.IME_ACTION_DONE)
-                        EnterKeyAction.NEWLINE -> if (isRawKeyEditor()) {
+                        EnterKeyAction.SEARCH -> {
+                            autocorrect.cancelPending()
+                            if (!ic.performEditorAction(EditorInfo.IME_ACTION_SEARCH)) sendDefaultEditorAction(true)
+                        }
+                        EnterKeyAction.SEND -> {
+                            autocorrect.cancelPending()
+                            if (!ic.performEditorAction(EditorInfo.IME_ACTION_SEND)) sendDefaultEditorAction(true)
+                        }
+                        EnterKeyAction.GO -> {
+                            autocorrect.cancelPending()
+                            if (!ic.performEditorAction(EditorInfo.IME_ACTION_GO)) sendDefaultEditorAction(true)
+                        }
+                        EnterKeyAction.NEXT -> {
+                            autocorrect.cancelPending()
+                            if (!ic.performEditorAction(EditorInfo.IME_ACTION_NEXT)) sendDefaultEditorAction(true)
+                        }
+                        EnterKeyAction.DONE -> {
+                            autocorrect.cancelPending()
+                            if (!ic.performEditorAction(EditorInfo.IME_ACTION_DONE)) sendDefaultEditorAction(true)
+                        }
+                        EnterKeyAction.NEWLINE -> if (isRawKeyEditor() || !isMultiLine) {
+                            autocorrect.cancelPending()
                             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
                         } else {
                             // Перевод строки — тоже разделитель: слово перед ним проверяется автозаменой
@@ -428,9 +570,17 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
                 },
                 onMoveCursor = { delta ->
                     autocorrect.cancelPending()
-                    if (currentInputConnection == null) return@KeyboardScreen
+                    val ic = currentInputConnection ?: return@KeyboardScreen
+                    if (!isRawKeyEditor()) {
+                        val boundaryEmpty = if (delta < 0) {
+                            runCatching { ic.getTextBeforeCursor(1, 0) }.getOrNull().isNullOrEmpty()
+                        } else {
+                            runCatching { ic.getTextAfterCursor(1, 0) }.getOrNull().isNullOrEmpty()
+                        }
+                        if (boundaryEmpty) return@KeyboardScreen
+                    }
+                    expectingSelectionChange = true
                     sendDownUpKeyEvents(if (delta > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
-                    updateEditorContextState()
                 },
                 onGestureTick = {
                     triggerGestureTick(prefs)
@@ -441,7 +591,7 @@ class KesjeImeService : InputMethodService(), LifecycleOwner, ViewModelStoreOwne
                 },
                 onOpenSettings = {
                     val intent = Intent(this, SettingsActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     }
                     startActivity(intent)
                 }

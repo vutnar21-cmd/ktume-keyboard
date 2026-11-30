@@ -49,7 +49,7 @@ class KeyboardLayoutsTest {
     @Test
     fun longPressSelection_rightHalfReversesOrderRightToLeftKeepingMostFrequentFirst() {
         val periodVariants = KeyboardLayouts.getLongPressVariants(KeyboardLang.CHUVASH, ".", false)
-        assertTrue("Period should have >7 variants", periodVariants.size > 7)
+        assertEquals(7, periodVariants.size)
 
         // Правая половина клавиатуры (colFraction >= 0.5f): включая центрально-правые клавиши
         // (0.5f, 0.56f на «н», 0.78f на «ш», 0.83f на «т», 0.85f на «.»).
@@ -62,8 +62,19 @@ class KeyboardLayoutsTest {
         assertEquals(7, displayedRight.size)
         assertEquals(
             "Right-side popup must place top-priority variants from right to left",
-            periodVariants.take(7).reversed(),
+            periodVariants.reversed(),
             displayedRight
+        )
+
+        // Обрезка до maxCount = 7 при >7 вариантах (на синтетическом списке из 9 элементов)
+        val synthetic9 = listOf("a", "b", "c", "d", "e", "f", "g", "h", "i")
+        assertEquals(
+            synthetic9.take(7),
+            KeyboardLayouts.getDisplayedLongPressVariants(synthetic9, colFraction = 0.1f)
+        )
+        assertEquals(
+            synthetic9.take(7).reversed(),
+            KeyboardLayouts.getDisplayedLongPressVariants(synthetic9, colFraction = 0.85f)
         )
 
         val initIdx = KeyboardLayouts.computeLongPressSelectedIndex(
@@ -493,6 +504,59 @@ class KeyboardLayoutsTest {
     }
 
     @Test
+    fun normalizeChuvashUnicode_handlesNfdDecomposedDiacritics() {
+        assertEquals("ӑ", KeyboardLayouts.normalizeChuvashUnicode("а\u0306"))
+        assertEquals("привет ӑ ӗ ӳ", KeyboardLayouts.normalizeChuvashUnicode("привет а\u0306 е\u0306 у\u030B"))
+        // Латинская основа + комбинирующий бревис внутри кириллического слова -> NFC -> кириллическая «ӑ»
+        assertEquals("Чӑваш", KeyboardLayouts.normalizeChuvashUnicode("Чa\u0306ваш"))
+        assertEquals("приветӑ", KeyboardLayouts.normalizeChuvashUnicode("приветa\u0306"))
+        // Отдельное латинское слово с NFD собирается в латинский NFC «ă», не подменяясь кириллицей
+        assertEquals("ă", KeyboardLayouts.normalizeChuvashUnicode("a\u0306"))
+        assertEquals("привет ă", KeyboardLayouts.normalizeChuvashUnicode("привет a\u0306"))
+    }
+
+    @Test
+    fun stepCursorByGrapheme_doesNotSplitEmojiOrZwj() {
+        val text = "Привет 😊❤️‍🔥!"
+        val boundaries = mutableListOf(0)
+        var pos = 0
+        while (pos < text.length) {
+            val next = KeyboardLayouts.stepCursorByGrapheme(text, pos, 1)
+            assertTrue("Forward step must advance from $pos", next > pos)
+            boundaries.add(next)
+            pos = next
+        }
+        assertEquals(text.length, boundaries.last())
+        assertEquals(text.length, KeyboardLayouts.stepCursorByGrapheme(text, text.length, 1))
+
+        // Границы не должны разрезать суррогатную пару 😊 или ZWJ-эмодзи ❤️‍🔥
+        val emojiStart = text.indexOf("😊")
+        val zwjStart = text.indexOf("❤️‍🔥")
+        val bangIdx = text.indexOf("!")
+        assertTrue("Emoji start must be a boundary", emojiStart in boundaries)
+        assertTrue("ZWJ start must be a boundary", zwjStart in boundaries)
+        assertTrue("'!' start must be a boundary", bangIdx in boundaries)
+        assertFalse("Must not stop inside 😊", (emojiStart + 1) in boundaries)
+        for (inner in (zwjStart + 1) until bangIdx) {
+            assertFalse("Must not stop inside ZWJ ❤️‍🔥 at $inner", inner in boundaries)
+        }
+
+        // Обратный обход должен проходить те же границы в обратном порядке
+        val reverseBoundaries = mutableListOf(text.length)
+        pos = text.length
+        while (pos > 0) {
+            val prev = KeyboardLayouts.stepCursorByGrapheme(text, pos, -1)
+            assertTrue("Backward step must move left from $pos", prev < pos)
+            reverseBoundaries.add(prev)
+            pos = prev
+        }
+        assertEquals(boundaries.reversed(), reverseBoundaries)
+        assertEquals(0, KeyboardLayouts.stepCursorByGrapheme(text, 0, -1))
+        assertEquals(text.length, KeyboardLayouts.stepCursorByGrapheme(text, 999, 0))
+        assertEquals(0, KeyboardLayouts.stepCursorByGrapheme(text, -5, 0))
+    }
+
+    @Test
     fun isPasswordInputType_detectsTextAndNumericPasswords() {
         val text = EditorInfo.TYPE_CLASS_TEXT
         assertTrue(KeyboardLayouts.isPasswordInputType(text or EditorInfo.TYPE_TEXT_VARIATION_PASSWORD))
@@ -534,6 +598,99 @@ class KeyboardLayoutsTest {
         // не захватываем этот хвост, чтобы не оставить битый high surrogate в редакторе
         val splitWindow = "\uDE0AШупашкар"
         assertEquals("Шупашкар".length, KeyboardLayouts.computeDeleteWordLength(splitWindow))
+        // Неразрывный пробел (\u00A0) считается разделителем слов, а не частью слова
+        assertEquals(3, KeyboardLayouts.computeDeleteWordLength("привет\u00A0мир"))
+        assertEquals(4, KeyboardLayouts.computeDeleteWordLength("мир\u00A0"))
+        assertEquals(4, KeyboardLayouts.computeDeleteWordLength("привет\u00A0мир\u00A0"))
+    }
+
+    @Test
+    fun longPressVariants_neverExceedSevenDisplayedOnLeftOrRight() {
+        val sharedKeys = KeyboardLayouts.numberRow +
+            KeyboardLayouts.symbolsLayer1.flatten() +
+            KeyboardLayouts.symbolsLayer2.flatten() +
+            KeyboardLayouts.numpadRows.flatten()
+        for (lang in KeyboardLang.entries) {
+            val langKeys = buildSet {
+                if (lang == KeyboardLang.CHUVASH) {
+                    ChuvashLayoutPreset.entries.forEach { preset ->
+                        addAll(KeyboardLayouts.getDefaultRows(lang, preset).flatten())
+                    }
+                } else {
+                    addAll(KeyboardLayouts.getDefaultRows(lang).flatten())
+                }
+                addAll(KeyboardLayouts.getCandidatePool(lang))
+                addAll(sharedKeys)
+            }
+            for (key in langKeys) {
+                for (isShifted in listOf(false, true)) {
+                    val variants = KeyboardLayouts.getLongPressVariants(lang, key, isShifted)
+                    for (colFraction in listOf(0.1f, 0.9f)) {
+                        val displayed = KeyboardLayouts.getDisplayedLongPressVariants(variants, colFraction)
+                        assertTrue(
+                            "Too many popup variants (${displayed.size}) for $lang/$key (shifted=$isShifted, col=$colFraction)",
+                            displayed.size <= 7
+                        )
+                        assertEquals(variants.size.coerceAtMost(7), displayed.size)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun allLongPressTables_fitWithinMaxVisibleVariants() {
+        val tables = mapOf(
+            "digitAndSymbolLongPress" to KeyboardLayouts.digitAndSymbolLongPress,
+            "chuvashLongPress" to KeyboardLayouts.chuvashLongPress,
+            "russianLongPress" to KeyboardLayouts.russianLongPress,
+            "latinaLongPress" to KeyboardLayouts.latinaLongPress,
+            "greekLongPress" to KeyboardLayouts.greekLongPress
+        )
+        for ((tableName, table) in tables) {
+            for ((key, variants) in table) {
+                assertTrue(
+                    "$tableName['$key'] has ${variants.size} variants, expected 1..7",
+                    variants.size in 1..7
+                )
+            }
+        }
+        assertTrue(
+            "Greek candidate pool must include '-'",
+            "-" in KeyboardLayouts.getCandidatePool(KeyboardLang.GREEK)
+        )
+    }
+
+    @Test
+    fun computeLongPressCellLayout_fitsWithinAvailableWidth() {
+        val screenWidthDp = 360f
+        for (col in listOf(0.44f, 0.55f)) {
+            for (count in 1..4) {
+                val layout = KeyboardLayouts.computeLongPressCellLayout(count, col, screenWidthDp)
+                assertEquals(36f, layout.cellDp, 0.001f)
+                assertEquals(4f, layout.gapDp, 0.001f)
+                assertEquals(6f, layout.horizontalPadDp, 0.001f)
+                assertEquals(18f, layout.fontSizeSp, 0.001f)
+            }
+            val availDp = if (KeyboardLayouts.isRightSideKey(col)) {
+                screenWidthDp * (col + 0.08f).coerceAtMost(1f) - 8f
+            } else {
+                screenWidthDp * (1f - col) - 8f
+            }
+            for (count in 6..7) {
+                val layout = KeyboardLayouts.computeLongPressCellLayout(count, col, screenWidthDp)
+                val totalWidth = count * layout.cellDp + (count - 1) * layout.gapDp + layout.horizontalPadDp * 2f
+                assertTrue(
+                    "Cells should shrink for count=$count at col=$col (got ${layout.cellDp})",
+                    layout.cellDp < 36f
+                )
+                assertTrue("Cell width must stay >= 24 dp", layout.cellDp >= 24f)
+                assertTrue(
+                    "Total popup width $totalWidth exceeds available $availDp for count=$count at col=$col",
+                    totalWidth <= availDp + 0.001f
+                )
+            }
+        }
     }
 
     @Test

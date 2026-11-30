@@ -4,11 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +32,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.chuvash.ktume.BuildConfig
 import org.chuvash.ktume.data.EmojiCategory
@@ -63,11 +66,13 @@ internal fun EmojiPickerPage(
     onCommitSpace: () -> Unit,
     onMoveCursor: (Int) -> Unit,
     onBackspace: () -> Unit,
+    onBackspaceRepeat: () -> Unit = onBackspace,
     onDeleteWord: () -> Unit,
     onEnter: () -> Unit,
     onBackToLetters: () -> Unit
 ) {
     val currentOnSelectCategoryIdx by rememberUpdatedState(onSelectCategoryIdx)
+    val latestSelectedCategoryIdx by rememberUpdatedState(selectedCategoryIdx)
     val safeInitialPage = selectedCategoryIdx.coerceIn(0, (categories.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(
         initialPage = safeInitialPage,
@@ -83,10 +88,14 @@ internal fun EmojiPickerPage(
     }
 
     // Синхронизация: свайп пейджера влево/вправо -> обновление активной вкладки в TopToolbarStrip
-    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
-        if (!pagerState.isScrollInProgress && pagerState.currentPage != selectedCategoryIdx) {
-            currentOnSelectCategoryIdx(pagerState.currentPage)
-        }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                if (page != latestSelectedCategoryIdx) {
+                    currentOnSelectCategoryIdx(page)
+                }
+            }
     }
 
     val hPad = prefs.keyGapHDp.dp / 2
@@ -105,44 +114,33 @@ internal fun EmojiPickerPage(
                 .fillMaxWidth()
         ) { pageIdx ->
             val category = categories.getOrElse(pageIdx) { categories.first() }
-            val pageScrollState = rememberScrollState()
+            val gridState = rememberLazyGridState()
 
             LaunchedEffect(scrollResetSignal) {
-                if (scrollResetSignal > 0 && pageIdx == selectedCategoryIdx && pageScrollState.value > 0) {
-                    pageScrollState.animateScrollTo(0)
+                if (scrollResetSignal > 0 &&
+                    pageIdx == latestSelectedCategoryIdx &&
+                    (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0)
+                ) {
+                    gridState.animateScrollToItem(0)
                 }
             }
 
-            val rowsOfEmojis = remember(category.emojis) { category.emojis.chunked(8) }
-
-            Column(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(8),
+                state = gridState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 2.dp, vertical = 2.dp)
-                    .verticalScroll(pageScrollState),
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                rowsOfEmojis.forEach { emojiRow ->
-                    Row(
+                items(category.emojis) { emoji ->
+                    EmojiGridCell(
+                        emoji = emoji,
+                        showPopup = prefs.showKeyPressPopup,
+                        palette = palette,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        for (colIdx in 0 until 8) {
-                            val emoji = emojiRow.getOrNull(colIdx)
-                            if (emoji != null) {
-                                EmojiGridCell(
-                                    emoji = emoji,
-                                    showPopup = prefs.showKeyPressPopup,
-                                    palette = palette,
-                                    modifier = Modifier.weight(1f),
-                                    onCommitEmoji = onCommitEmoji
-                                )
-                            } else {
-                                Spacer(modifier = Modifier.weight(1f).height(42.dp))
-                            }
-                        }
-                    }
+                        onCommitEmoji = onCommitEmoji
+                    )
                 }
             }
         }
@@ -180,6 +178,7 @@ internal fun EmojiPickerPage(
                 gapPadV = vPad,
                 modifier = Modifier.weight(1.3f),
                 onTapBackspace = onBackspace,
+                onRepeatBackspace = onBackspaceRepeat,
                 onSwipeDeleteWord = onDeleteWord
             )
             SpecialKey(
@@ -258,7 +257,7 @@ private fun EmojiGridCell(
             Popup(
                 alignment = Alignment.TopCenter,
                 offset = IntOffset(0, popupOffsetY),
-                properties = PopupProperties(focusable = false, clippingEnabled = false)
+                properties = PopupProperties(focusable = false, clippingEnabled = true)
             ) {
                 Box(
                     modifier = Modifier

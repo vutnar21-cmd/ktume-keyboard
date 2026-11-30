@@ -7,6 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import org.chuvash.ktume.BuildConfig
@@ -34,8 +36,10 @@ import org.chuvash.ktume.ui.theme.KesjePalettes
 fun KeyboardScreen(
     prefs: KeyboardPreferences,
     shouldAutoCapitalize: Boolean = false,
+    isCapCharacters: Boolean = false,
     inputSessionId: Int = 0,
     editorContextVersion: Int = 0,
+    externalSelectionVersion: Int = 0,
     enterKeyAction: EnterKeyAction = EnterKeyAction.NEWLINE,
     preferNumericMode: Boolean = false,
     isPasswordField: Boolean = false,
@@ -44,6 +48,7 @@ fun KeyboardScreen(
     onLangChange: (KeyboardLang) -> Unit = {},
     onCommitText: (String) -> Unit,
     onBackspace: () -> Unit,
+    onBackspaceRepeat: () -> Unit = onBackspace,
     onDeleteWord: () -> Unit,
     onReplaceSpaceWithComma: () -> Boolean = {
         onBackspace()
@@ -61,6 +66,7 @@ fun KeyboardScreen(
     val latestOnLangChange by rememberUpdatedState(onLangChange)
     val latestOnCommitText by rememberUpdatedState(onCommitText)
     val latestOnBackspace by rememberUpdatedState(onBackspace)
+    val latestOnBackspaceRepeat by rememberUpdatedState(onBackspaceRepeat)
     val latestOnDeleteWord by rememberUpdatedState(onDeleteWord)
     val latestOnReplaceSpaceWithComma by rememberUpdatedState(onReplaceSpaceWithComma)
     val latestOnEnter by rememberUpdatedState(onEnter)
@@ -88,16 +94,19 @@ fun KeyboardScreen(
         KeyboardLang.entries.filter { prefs.enabledLayouts.contains(it.code) }
             .ifEmpty { listOf(KeyboardLang.CHUVASH) }
     }
-    var currentLang by remember(enabledLangs) {
+    var currentLang by remember {
         mutableStateOf(activeLang?.takeIf { it in enabledLangs } ?: enabledLangs.first())
     }
-    if (currentLang !in enabledLangs) {
-        currentLang = enabledLangs.first()
-    }
-    // Раскладка, выбранная извне: системный подтип IME или восстановление после пересоздания клавиатуры
-    LaunchedEffect(activeLang) {
-        if (activeLang != null && activeLang in enabledLangs) {
-            currentLang = activeLang
+    // Раскладка, выбранная извне: системный подтип IME или восстановление после пересоздания клавиатуры,
+    // а также откат на первую включённую раскладку, если текущую выключили в настройках.
+    LaunchedEffect(activeLang, enabledLangs) {
+        when {
+            activeLang != null && activeLang in enabledLangs -> currentLang = activeLang
+            currentLang !in enabledLangs -> {
+                val fallback = enabledLangs.first()
+                currentLang = fallback
+                latestOnLangChange(fallback)
+            }
         }
     }
 
@@ -122,11 +131,19 @@ fun KeyboardScreen(
     var emojiCategoryIdx by remember { mutableIntStateOf(if (prefs.recentEmojis.isNotEmpty()) 0 else 1) }
     var emojiScrollResetSignal by remember { mutableIntStateOf(0) }
     var frozenRecentEmojis by remember { mutableStateOf(prefs.recentEmojis) }
-    if (keyboardMode != KeyboardMode.EMOJI_PAGE || emojiCategoryIdx != 0) {
-        frozenRecentEmojis = prefs.recentEmojis
+    LaunchedEffect(prefs.recentEmojis, keyboardMode, emojiCategoryIdx) {
+        if (keyboardMode != KeyboardMode.EMOJI_PAGE || emojiCategoryIdx != 0) {
+            frozenRecentEmojis = prefs.recentEmojis
+        }
     }
     val emojiCategories = remember(frozenRecentEmojis) {
         KeyboardLayouts.resolveEmojiCategories(frozenRecentEmojis)
+    }
+
+    LaunchedEffect(externalSelectionVersion) {
+        if (externalSelectionVersion > 0) {
+            lastCommittedWasSpace = false
+        }
     }
 
     // При переключении в новое поле ввода сбрасываем залипшие режимы, включаем Numpad для чисел/телефонов
@@ -202,7 +219,7 @@ fun KeyboardScreen(
 
     fun commitCharacterAndConsumeOnceShift(committed: String) {
         commitTrackedText(committed)
-        if (shiftState == ShiftState.ONCE) {
+        if (shiftState == ShiftState.ONCE && !(prefs.autoCapitalize && isCapCharacters)) {
             shiftState = ShiftState.OFF
             autoShiftArmed = false
         }
@@ -211,6 +228,12 @@ fun KeyboardScreen(
     fun handleBackspaceTap() {
         showLangMenuPopup = false
         latestOnBackspace()
+        lastCommittedWasSpace = false
+    }
+
+    fun handleBackspaceRepeat() {
+        showLangMenuPopup = false
+        latestOnBackspaceRepeat()
         lastCommittedWasSpace = false
     }
 
@@ -254,19 +277,29 @@ fun KeyboardScreen(
     }
 
     val sidePad = (if (isPreview) 2f else geo.sidePaddingDp).dp
+    val baseDensity = LocalDensity.current
+    val keyboardDensity = remember(baseDensity.density, baseDensity.fontScale) {
+        Density(baseDensity.density, baseDensity.fontScale.coerceAtMost(1.15f))
+    }
+    val navBarBottomDp = if (isPreview) {
+        0.dp
+    } else {
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    }
+    val effectiveBottomDp = navBarBottomDp + renderPrefs.bottomInsetDp.dp
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.boardBg)
-            .then(if (isPreview) Modifier else Modifier.navigationBarsPadding())
-            .padding(
-                start = sidePad,
-                end = sidePad,
-                top = 4.dp,
-                bottom = renderPrefs.bottomInsetDp.dp
-            )
-    ) {
+    CompositionLocalProvider(LocalDensity provides keyboardDensity) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.boardBg)
+                .padding(
+                    start = sidePad,
+                    end = sidePad,
+                    top = 4.dp,
+                    bottom = effectiveBottomDp
+                )
+        ) {
         val boardMaxWidth = maxWidth
         val hGap = renderPrefs.keyGapHDp.dp
         val vGap = renderPrefs.keyGapVDp.dp
@@ -324,7 +357,8 @@ fun KeyboardScreen(
                 onOpenSettings = {
                     showLangMenuPopup = false
                     latestOnOpenSettings()
-                }
+                },
+                onGestureTick = { latestOnGestureTick() }
             )
 
             Spacer(modifier = Modifier.height(2.dp))
@@ -354,6 +388,7 @@ fun KeyboardScreen(
                         onCommitSpace = ::handleCommitSpace,
                         onMoveCursor = ::handleMoveCursor,
                         onBackspace = ::handleBackspaceTap,
+                        onBackspaceRepeat = ::handleBackspaceRepeat,
                         onDeleteWord = ::handleDeleteWordSwipe,
                         onEnter = ::handleEnterKey,
                         onBackToLetters = { keyboardMode = KeyboardMode.LETTERS }
@@ -366,13 +401,15 @@ fun KeyboardScreen(
                         palette = palette,
                         hGap = hGap,
                         vGap = vGap,
+                        boardBodyHeightDp = boardBodyHeightDp,
                         enterIconType = enterIconType,
                         onCommit = ::commitTrackedText,
                         onBackspace = ::handleBackspaceTap,
                         onDeleteWord = ::handleDeleteWordSwipe,
                         onEnter = ::handleEnterKey,
                         onBackToLetters = { keyboardMode = KeyboardMode.LETTERS },
-                        onBackToSymbols = { keyboardMode = KeyboardMode.SYMBOLS_1 }
+                        onBackToSymbols = { keyboardMode = KeyboardMode.SYMBOLS_1 },
+                        onBackspaceRepeat = ::handleBackspaceRepeat
                     )
                 }
 
@@ -391,7 +428,8 @@ fun KeyboardScreen(
                             onGestureTick = { latestOnGestureTick() },
                             onCommit = ::commitCharacterAndConsumeOnceShift,
                             onBackspace = ::handleBackspaceTap,
-                            onDeleteWord = ::handleDeleteWordSwipe
+                            onDeleteWord = ::handleDeleteWordSwipe,
+                            onBackspaceRepeat = ::handleBackspaceRepeat
                         )
                     } else {
                         if (renderPrefs.showNumberRow) {
@@ -429,7 +467,8 @@ fun KeyboardScreen(
                             onGestureTick = { latestOnGestureTick() },
                             onCommitChar = ::commitCharacterAndConsumeOnceShift,
                             onBackspace = ::handleBackspaceTap,
-                            onDeleteWord = ::handleDeleteWordSwipe
+                            onDeleteWord = ::handleDeleteWordSwipe,
+                            onBackspaceRepeat = ::handleBackspaceRepeat
                         )
                     }
 
@@ -487,6 +526,7 @@ fun KeyboardScreen(
                     )
                 }
             }
+        }
         }
     }
 }

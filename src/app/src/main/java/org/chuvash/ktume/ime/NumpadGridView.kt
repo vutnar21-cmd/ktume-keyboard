@@ -21,16 +21,19 @@ internal fun NumpadGridView(
     palette: KeyboardPalette,
     hGap: Dp,
     vGap: Dp,
+    boardBodyHeightDp: Float = KeyboardLayouts.computeKeyboardBodyHeightDp(prefs),
     enterIconType: KesjeIconType = KesjeIconType.ENTER,
     onCommit: (String) -> Unit,
     onBackspace: () -> Unit,
     onDeleteWord: () -> Unit,
     onEnter: () -> Unit,
     onBackToLetters: () -> Unit,
-    onBackToSymbols: () -> Unit
+    onBackToSymbols: () -> Unit,
+    onBackspaceRepeat: () -> Unit = onBackspace
 ) {
     val hPad = hGap / 2
     val vPad = vGap / 2
+    val rowCellHeight = ((boardBodyHeightDp / 5f) - prefs.keyGapVDp).coerceAtLeast(32f).dp
     val numpadPrefs = remember(prefs) { prefs.copy(showKeyPressPopup = false, showSubLabels = false) }
 
     Column(
@@ -51,6 +54,7 @@ internal fun NumpadGridView(
                         palette = palette,
                         colFraction = cIdx / 3f,
                         useHexShape = false,
+                        customHeight = rowCellHeight,
                         customFontSizeSp = prefs.fontSizeSp + 2f,
                         gapPadH = hPad,
                         gapPadV = vPad,
@@ -63,16 +67,19 @@ internal fun NumpadGridView(
                     0 -> BackspaceKey(
                         prefs = prefs,
                         palette = palette,
+                        customHeight = rowCellHeight,
                         gapPadH = hPad,
                         gapPadV = vPad,
                         modifier = Modifier.weight(1f),
                         onTapBackspace = onBackspace,
-                        onSwipeDeleteWord = onDeleteWord
+                        onSwipeDeleteWord = onDeleteWord,
+                        onRepeatBackspace = onBackspaceRepeat
                     )
                     1 -> SpecialKey(
                         label = "−",
                         prefs = prefs,
                         palette = palette,
+                        customHeight = rowCellHeight,
                         gapPadH = hPad,
                         gapPadV = vPad,
                         modifier = Modifier.weight(1f),
@@ -82,6 +89,7 @@ internal fun NumpadGridView(
                         label = "+",
                         prefs = prefs,
                         palette = palette,
+                        customHeight = rowCellHeight,
                         gapPadH = hPad,
                         gapPadV = vPad,
                         modifier = Modifier.weight(1f),
@@ -93,6 +101,7 @@ internal fun NumpadGridView(
                         prefs = prefs,
                         palette = palette,
                         isAccent = true,
+                        customHeight = rowCellHeight,
                         gapPadH = hPad,
                         gapPadV = vPad,
                         modifier = Modifier.weight(1f),
@@ -111,6 +120,7 @@ internal fun NumpadGridView(
                 label = "?123",
                 prefs = prefs,
                 palette = palette,
+                customHeight = rowCellHeight,
                 gapPadH = hPad,
                 gapPadV = vPad,
                 modifier = Modifier.weight(1.2f),
@@ -120,6 +130,7 @@ internal fun NumpadGridView(
                 label = "пробел",
                 prefs = prefs,
                 palette = palette,
+                customHeight = rowCellHeight,
                 gapPadH = hPad,
                 gapPadV = vPad,
                 modifier = Modifier.weight(2.6f),
@@ -129,6 +140,7 @@ internal fun NumpadGridView(
                 label = "АБВ",
                 prefs = prefs,
                 palette = palette,
+                customHeight = rowCellHeight,
                 gapPadH = hPad,
                 gapPadV = vPad,
                 modifier = Modifier.weight(1.2f),

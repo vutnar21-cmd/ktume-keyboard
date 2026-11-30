@@ -14,6 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.chuvash.ktume.data.KeyboardLang
@@ -99,7 +101,8 @@ internal fun AutocorrectSettingsBlock(
         )
         return
     }
-    personalWords.sorted().forEach { word ->
+    val sortedWords = remember(personalWords) { personalWords.sorted() }
+    sortedWords.forEach { word ->
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -111,7 +114,10 @@ internal fun AutocorrectSettingsBlock(
                 fontSize = 14.sp,
                 modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = { PreferencesRepository.removePersonalWord(context, word) }) {
+            TextButton(
+                onClick = { PreferencesRepository.removePersonalWord(context, word) },
+                modifier = Modifier.semantics { contentDescription = "Удалить слово $word" }
+            ) {
                 Text("Удалить", fontFamily = KesjeFontFamily, fontSize = 12.sp)
             }
         }

@@ -50,11 +50,10 @@ import org.chuvash.ktume.ui.theme.KeyboardPalette
  * в полях паролей.
  */
 
-private fun readCurrentClipboardText(clipboard: ClipboardManager?): String {
-    val clip = clipboard?.primaryClip ?: return ""
-    if (clip.itemCount <= 0) return ""
-    return clip.getItemAt(0)?.text?.toString().orEmpty()
-}
+private fun readCurrentClipboardText(clipboard: ClipboardManager?): String = runCatching {
+    val clip = clipboard?.primaryClip
+    if (clip == null || clip.itemCount <= 0) "" else clip.getItemAt(0)?.text?.toString().orEmpty()
+}.getOrDefault("")
 
 @Composable
 internal fun TopToolbarStrip(
@@ -71,7 +70,8 @@ internal fun TopToolbarStrip(
     onSelectEmojiCategory: (Int) -> Unit,
     onMoveCursor: (Int) -> Unit,
     onPasteText: (String) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onGestureTick: () -> Unit = {}
 ) {
     val clipboard = remember(context) {
         context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -88,11 +88,13 @@ internal fun TopToolbarStrip(
             val listener = ClipboardManager.OnPrimaryClipChangedListener {
                 clipText = readCurrentClipboardText(clipboard)
             }
-            clipboard?.addPrimaryClipChangedListener(listener)
+            runCatching { clipboard?.addPrimaryClipChangedListener(listener) }
             onDispose {
-                clipboard?.removePrimaryClipChangedListener(listener)
+                runCatching { clipboard?.removePrimaryClipChangedListener(listener) }
+                clipText = ""
             }
         } else {
+            clipText = ""
             onDispose {}
         }
     }
@@ -132,7 +134,8 @@ internal fun TopToolbarStrip(
                 showCursorArrows -> {
                     CursorArrowsStrip(
                         palette = palette,
-                        onMoveCursor = onMoveCursor
+                        onMoveCursor = onMoveCursor,
+                        onGestureTick = onGestureTick
                     )
                 }
             }
@@ -221,7 +224,7 @@ private fun InlineClipboardCapsule(
     val currentClipText by rememberUpdatedState(clipText)
     val hasText = clipText.isNotBlank()
     val singleLinePreview = remember(clipText) {
-        if (hasText) clipText.replace(Regex("\\s+"), " ").trim() else "Буфер обмена пуст"
+        if (hasText) clipText.take(256).replace(Regex("\\s+"), " ").trim() else "Буфер обмена пуст"
     }
 
     Surface(
@@ -274,7 +277,8 @@ private fun InlineClipboardCapsule(
 @Composable
 private fun CursorArrowsStrip(
     palette: KeyboardPalette,
-    onMoveCursor: (Int) -> Unit
+    onMoveCursor: (Int) -> Unit,
+    onGestureTick: () -> Unit = {}
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -284,13 +288,15 @@ private fun CursorArrowsStrip(
             iconType = KesjeIconType.ARROW_LEFT,
             a11yLabel = "Курсор влево",
             palette = palette,
-            onStep = { onMoveCursor(-1) }
+            onStep = { onMoveCursor(-1) },
+            onGestureTick = onGestureTick
         )
         CursorRepeatButton(
             iconType = KesjeIconType.ARROW_RIGHT,
             a11yLabel = "Курсор вправо",
             palette = palette,
-            onStep = { onMoveCursor(1) }
+            onStep = { onMoveCursor(1) },
+            onGestureTick = onGestureTick
         )
     }
 }
@@ -300,9 +306,11 @@ private fun CursorRepeatButton(
     iconType: KesjeIconType,
     a11yLabel: String,
     palette: KeyboardPalette,
-    onStep: () -> Unit
+    onStep: () -> Unit,
+    onGestureTick: () -> Unit = {}
 ) {
     val currentOnStep by rememberUpdatedState(onStep)
+    val currentOnTick by rememberUpdatedState(onGestureTick)
     var isPressed by remember { mutableStateOf(false) }
 
     Surface(
@@ -330,6 +338,7 @@ private fun CursorRepeatButton(
                             while (isActive) {
                                 repeated = true
                                 currentOnStep()
+                                currentOnTick()
                                 delay(55L)
                             }
                         }
@@ -341,6 +350,7 @@ private fun CursorRepeatButton(
                         }
                         if (up != null && !repeated) {
                             currentOnStep()
+                            currentOnTick()
                         }
                     }
                 }

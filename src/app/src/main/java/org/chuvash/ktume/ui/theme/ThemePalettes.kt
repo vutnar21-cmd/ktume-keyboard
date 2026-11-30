@@ -96,10 +96,10 @@ object KesjePalettes {
         boardBg = Color(0xFFEAF0EC),
         keyBg = Color(0xFFFDFEFE),
         specialKeyBg = Color(0xFFDCE6DF),
-        accentBg = Color(0xFF4A7C59),
+        accentBg = Color(0xFF3B6B4A),
         accentText = Color(0xFFFFFFFF),
         keyText = Color(0xFF1E2D24),
-        hintText = Color(0xFF5C7A67),
+        hintText = Color(0xFF3E5B49),
         popupBg = Color(0xFFF7FBF8)
     )
 
@@ -110,10 +110,10 @@ object KesjePalettes {
         boardBg = Color(0xFFF3ECE3),
         keyBg = Color(0xFFFFFDF9),
         specialKeyBg = Color(0xFFE6DDD0),
-        accentBg = Color(0xFFB85D3B),
+        accentBg = Color(0xFF9F4726),
         accentText = Color(0xFFFFFFFF),
         keyText = Color(0xFF2E241D),
-        hintText = Color(0xFF8C6D58),
+        hintText = Color(0xFF634A39),
         popupBg = Color(0xFFFFFBF5)
     )
 
@@ -127,7 +127,7 @@ object KesjePalettes {
         accentBg = Color(0xFF6750A4),
         accentText = Color(0xFFFFFFFF),
         keyText = Color(0xFF221D30),
-        hintText = Color(0xFF70658E),
+        hintText = Color(0xFF534872),
         popupBg = Color(0xFFF9F7FF)
     )
 
@@ -141,7 +141,7 @@ object KesjePalettes {
         accentBg = Color(0xFFA8425E),
         accentText = Color(0xFFFFFFFF),
         keyText = Color(0xFF331C23),
-        hintText = Color(0xFF8D5B69),
+        hintText = Color(0xFF6A3D4B),
         popupBg = Color(0xFFFFF7F9)
     )
 
@@ -155,7 +155,7 @@ object KesjePalettes {
         accentBg = Color(0xFF366A9A),
         accentText = Color(0xFFFFFFFF),
         keyText = Color(0xFF192836),
-        hintText = Color(0xFF58758E),
+        hintText = Color(0xFF3B5870),
         popupBg = Color(0xFFF4F9FD)
     )
 
@@ -169,7 +169,7 @@ object KesjePalettes {
         accentBg = Color(0xFF8AB4F8),
         accentText = Color(0xFF121820),
         keyText = Color(0xFFEAECEF),
-        hintText = Color(0xFF9AA4B2),
+        hintText = Color(0xFFA9B3C2),
         popupBg = Color(0xFF323741)
     )
 
@@ -183,7 +183,7 @@ object KesjePalettes {
         accentBg = Color(0xFF68B684),
         accentText = Color(0xFF0E1511),
         keyText = Color(0xFFE5F0EA),
-        hintText = Color(0xFF8AA696),
+        hintText = Color(0xFF9AB8A7),
         popupBg = Color(0xFF26332D)
     )
 

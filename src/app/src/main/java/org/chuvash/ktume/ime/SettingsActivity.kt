@@ -2,15 +2,20 @@ package org.chuvash.ktume.ime
 
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,11 +23,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
 import org.chuvash.ktume.BuildConfig
 import org.chuvash.ktume.data.KeyboardLang
 import org.chuvash.ktume.data.KeyboardPreferences
@@ -31,6 +35,7 @@ import org.chuvash.ktume.data.PreferencesState
 import org.chuvash.ktume.ui.theme.KesjeFontFamily
 import org.chuvash.ktume.ui.theme.KesjePalettes
 import org.chuvash.ktume.ui.theme.KesjeTypography
+import org.chuvash.ktume.ui.theme.KeyboardPalette
 
 /**
  * МОДУЛЬ: SettingsActivity.kt — экран настроек и студия кастомизации клавиатуры «Кӗсье Тӳме» (кТӳме).
@@ -43,22 +48,54 @@ import org.chuvash.ktume.ui.theme.KesjeTypography
  */
 class SettingsActivity : ComponentActivity() {
 
+    private val imeStatusState = mutableStateOf(false to false)
+
+    private fun readImeActivationStatus(): Pair<Boolean, Boolean> {
+        val isEnabled = runCatching {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.enabledInputMethodList?.any { it.packageName == packageName } == true
+        }.getOrDefault(false)
+        val isSelected = runCatching {
+            Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+                ?.startsWith("$packageName/") == true
+        }.getOrDefault(false)
+        return isEnabled to isSelected
+    }
+
+    override fun onResume() {
+        super.onResume()
+        imeStatusState.value = readImeActivationStatus()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            imeStatusState.value = readImeActivationStatus()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         PreferencesRepository.ensureLoaded(this)
+        imeStatusState.value = readImeActivationStatus()
 
         setContent {
             val prefs by PreferencesState.preferences.collectAsState()
             val prefsLoaded by PreferencesRepository.loaded.collectAsState()
             val activePalette = remember(prefs.paletteId) { KesjePalettes.byId(prefs.paletteId) }
             val colorScheme = remember(activePalette) { activePalette.toColorScheme() }
-            val view = LocalView.current
-            if (!view.isInEditMode) {
-                SideEffect {
-                    val controller = WindowCompat.getInsetsController(window, view)
-                    controller.isAppearanceLightStatusBars = !activePalette.isDark
-                    controller.isAppearanceLightNavigationBars = !activePalette.isDark
+            DisposableEffect(activePalette.isDark) {
+                val barStyle = if (activePalette.isDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
                 }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+                onDispose {}
             }
             val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
@@ -158,6 +195,22 @@ class SettingsActivity : ComponentActivity() {
                             }
                         }
 
+                        val (isImeEnabled, isImeSelected) = imeStatusState.value
+                        if (!isImeEnabled || !isImeSelected) {
+                            ImeActivationBanner(
+                                isImeEnabled = isImeEnabled,
+                                palette = activePalette,
+                                onActionClick = {
+                                    if (!isImeEnabled) {
+                                        startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                                    } else {
+                                        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+                                        imm?.showInputMethodPicker()
+                                    }
+                                }
+                            )
+                        }
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -227,6 +280,8 @@ class SettingsActivity : ComponentActivity() {
                                 SettingsTab.SYSTEM -> SystemSettingsSection(
                                     prefs = prefs,
                                     palette = activePalette,
+                                    isImeEnabled = isImeEnabled,
+                                    isImeSelected = isImeSelected,
                                     onOpenImeSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
                                     onShowImePicker = {
                                         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -244,7 +299,8 @@ class SettingsActivity : ComponentActivity() {
                                 prefs = prefs,
                                 palette = activePalette,
                                 testFieldValue = testFieldValue,
-                                onTestFieldChange = { testFieldValue = it }
+                                onTestFieldChange = { testFieldValue = it },
+                                requestedLang = if (selectedTab == SettingsTab.EXPERIMENTS) editingLang else null
                             )
                         }
                     }
@@ -293,6 +349,60 @@ class SettingsActivity : ComponentActivity() {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImeActivationBanner(
+    isImeEnabled: Boolean,
+    palette: KeyboardPalette,
+    onActionClick: () -> Unit
+) {
+    val stepText = if (!isImeEnabled) {
+        "Шаг 1 из 2: включите «кТӳме» в настройках Android"
+    } else {
+        "Шаг 2 из 2: выберите «кТӳме» текущей клавиатурой"
+    }
+    val buttonLabel = if (!isImeEnabled) "Включить" else "Выбрать"
+    Surface(
+        color = palette.accentBg.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, palette.accentBg.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stepText,
+                color = palette.keyText,
+                fontFamily = KesjeFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = onActionClick,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.accentBg,
+                    contentColor = palette.accentText
+                )
+            ) {
+                Text(
+                    text = buttonLabel,
+                    fontFamily = KesjeFontFamily,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

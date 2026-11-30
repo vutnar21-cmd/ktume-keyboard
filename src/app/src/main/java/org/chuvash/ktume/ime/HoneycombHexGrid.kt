@@ -31,7 +31,8 @@ internal fun HoneycombHexGrid(
     onGestureTick: () -> Unit = {},
     onCommit: (String) -> Unit,
     onBackspace: () -> Unit,
-    onDeleteWord: () -> Unit
+    onDeleteWord: () -> Unit,
+    onBackspaceRepeat: () -> Unit = onBackspace
 ) {
     val gap = prefs.keyGapHDp.dp
     val maxHexCellsInRow = rows.mapIndexed { idx, r ->
@@ -112,7 +113,8 @@ internal fun HoneycombHexGrid(
                         customHeight = hexHeight,
                         modifier = Modifier.width(hexWidth),
                         onTapBackspace = onBackspace,
-                        onSwipeDeleteWord = onDeleteWord
+                        onSwipeDeleteWord = onDeleteWord,
+                        onRepeatBackspace = onBackspaceRepeat
                     )
                 }
             }

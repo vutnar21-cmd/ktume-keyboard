@@ -3,6 +3,7 @@ package org.chuvash.ktume.ime
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -44,25 +45,27 @@ internal fun LayoutSettingsSection(
     ) {
         val activePreset = ChuvashLayoutPreset.resolve(prefs.chuvashPreset)
         val isHexActive = BuildConfig.DEBUG && prefs.hexagonalGrid
-        ChuvashLayoutPreset.availablePresets(isDebugBuild = false).forEach { preset ->
-            val isSelected = !isHexActive && activePreset == preset
-            ChuvashPresetOptionCard(
-                preset = preset,
-                isSelected = isSelected,
-                palette = palette,
-                onClick = {
-                    val updatedMap = prefs.customRowsByLang.toMutableMap()
-                    updatedMap[KeyboardLang.CHUVASH] = KeyboardLayouts.getDefaultRows(KeyboardLang.CHUVASH, preset)
-                    savePrefs(
-                        prefs.copy(
-                            chuvashPreset = preset.id,
-                            hexagonalGrid = false,
-                            customRowsByLang = updatedMap
+        Column(modifier = Modifier.selectableGroup()) {
+            ChuvashLayoutPreset.availablePresets(isDebugBuild = false).forEach { preset ->
+                val isSelected = !isHexActive && activePreset == preset
+                ChuvashPresetOptionCard(
+                    preset = preset,
+                    isSelected = isSelected,
+                    palette = palette,
+                    onClick = {
+                        val updatedMap = prefs.customRowsByLang.toMutableMap()
+                        updatedMap[KeyboardLang.CHUVASH] = KeyboardLayouts.getDefaultRows(KeyboardLang.CHUVASH, preset)
+                        savePrefs(
+                            prefs.copy(
+                                chuvashPreset = preset.id,
+                                hexagonalGrid = false,
+                                customRowsByLang = updatedMap
+                            )
                         )
-                    )
-                    onResetSelectedCell()
-                }
-            )
+                        onResetSelectedCell()
+                    }
+                )
+            }
         }
     }
 
@@ -108,7 +111,8 @@ internal fun AppearanceSettingsSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             KesjePalettes.all.forEach { p ->
@@ -314,14 +318,16 @@ internal fun ExperimentsSettingsSection(
                         ChuvashLayoutPreset.entries.any {
                             currentCvRows == KeyboardLayouts.getDefaultRows(KeyboardLang.CHUVASH, it)
                         }
+                    val forceResetFromHex = !enabled && currentCvRows?.size == 4
+                    val shouldResetCvRows = isDefaultPresetRows || forceResetFromHex
                     val updatedMap = prefs.customRowsByLang.toMutableMap()
-                    if (isDefaultPresetRows) {
+                    if (shouldResetCvRows) {
                         updatedMap[KeyboardLang.CHUVASH] = KeyboardLayouts.getDefaultRows(KeyboardLang.CHUVASH, targetPreset)
                     }
                     savePrefs(
                         prefs.copy(
                             hexagonalGrid = enabled,
-                            chuvashPreset = if (isDefaultPresetRows) targetPreset.id else prefs.chuvashPreset,
+                            chuvashPreset = if (shouldResetCvRows) targetPreset.id else prefs.chuvashPreset,
                             customRowsByLang = updatedMap
                         )
                     )
@@ -332,27 +338,29 @@ internal fun ExperimentsSettingsSection(
             Spacer(modifier = Modifier.height(6.dp))
 
             val resolvedPreset = ChuvashLayoutPreset.resolve(prefs.chuvashPreset, isDebugBuild = true)
-            ChuvashLayoutPreset.availablePresets(isDebugBuild = true).forEach { preset ->
-                val isSelected = resolvedPreset == preset &&
-                    (preset == ChuvashLayoutPreset.HEX_4ROW) == prefs.hexagonalGrid
-                ChuvashPresetOptionCard(
-                    preset = preset,
-                    isSelected = isSelected,
-                    palette = palette,
-                    onClick = {
-                        val updatedMap = prefs.customRowsByLang.toMutableMap()
-                        updatedMap[KeyboardLang.CHUVASH] = KeyboardLayouts.getDefaultRows(KeyboardLang.CHUVASH, preset)
-                        val isHexPreset = (preset == ChuvashLayoutPreset.HEX_4ROW)
-                        savePrefs(
-                            prefs.copy(
-                                chuvashPreset = preset.id,
-                                hexagonalGrid = isHexPreset,
-                                customRowsByLang = updatedMap
+            Column(modifier = Modifier.selectableGroup()) {
+                ChuvashLayoutPreset.availablePresets(isDebugBuild = true).forEach { preset ->
+                    val isSelected = resolvedPreset == preset &&
+                        (preset == ChuvashLayoutPreset.HEX_4ROW) == prefs.hexagonalGrid
+                    ChuvashPresetOptionCard(
+                        preset = preset,
+                        isSelected = isSelected,
+                        palette = palette,
+                        onClick = {
+                            val updatedMap = prefs.customRowsByLang.toMutableMap()
+                            updatedMap[KeyboardLang.CHUVASH] = KeyboardLayouts.getDefaultRows(KeyboardLang.CHUVASH, preset)
+                            val isHexPreset = (preset == ChuvashLayoutPreset.HEX_4ROW)
+                            savePrefs(
+                                prefs.copy(
+                                    chuvashPreset = preset.id,
+                                    hexagonalGrid = isHexPreset,
+                                    customRowsByLang = updatedMap
+                                )
                             )
-                        )
-                        onSelectedCellChange(null)
-                    }
-                )
+                            onSelectedCellChange(null)
+                        }
+                    )
+                }
             }
         }
     }
@@ -372,6 +380,8 @@ internal fun ExperimentsSettingsSection(
 internal fun SystemSettingsSection(
     prefs: KeyboardPreferences,
     palette: KeyboardPalette,
+    isImeEnabled: Boolean = false,
+    isImeSelected: Boolean = false,
     onOpenImeSettings: () -> Unit,
     onShowImePicker: () -> Unit,
     savePrefsDebounced: (KeyboardPreferences) -> Unit,
@@ -393,13 +403,25 @@ internal fun SystemSettingsSection(
                     contentColor = palette.accentText
                 )
             ) {
-                Text("1. Включить кТӳме", fontSize = 12.sp, fontFamily = KesjeFontFamily)
+                Text(
+                    text = if (isImeEnabled) "✓ 1. Включена" else "1. Включить кТӳме",
+                    fontSize = 12.sp,
+                    fontFamily = KesjeFontFamily,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
             FilledTonalButton(
                 onClick = onShowImePicker,
                 modifier = Modifier.weight(1f)
             ) {
-                Text("2. Выбрать метод", fontSize = 12.sp, fontFamily = KesjeFontFamily)
+                Text(
+                    text = if (isImeSelected) "✓ 2. Выбрана" else "2. Выбрать метод",
+                    fontSize = 12.sp,
+                    fontFamily = KesjeFontFamily,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

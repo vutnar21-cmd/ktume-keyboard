@@ -86,7 +86,8 @@ class WordTrie private constructor(
         for (j in 1..n) {
             val t = typed[j - 1]
             val subst = costs.substitutionCost(c, t)
-            var best = prev[j - 1] + subst + if (j == 1 && subst > 0) firstExtra else 0
+            val firstPenalty = if (j == 1 && subst > 0 && !TypoCostModel.isSimilarLetter(c, t)) firstExtra else 0
+            var best = prev[j - 1] + subst + firstPenalty
             val omit = prev[j] + omitCost
             if (omit < best) best = omit
             val insert = row[j - 1] + insertCosts[j - 1]

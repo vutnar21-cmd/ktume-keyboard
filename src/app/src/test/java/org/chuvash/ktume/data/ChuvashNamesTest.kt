@@ -14,6 +14,15 @@ class ChuvashNamesTest {
         assertEquals("Иван", ChuvashNames.capitalizeIfName("иван"))
         assertEquals("Анна", ChuvashNames.capitalizeIfName("анна"))
         assertEquals("Пётр", ChuvashNames.capitalizeIfName("пётр"))
+        assertEquals("Артем", ChuvashNames.capitalizeIfName("артем"))
+        assertEquals("Петр", ChuvashNames.capitalizeIfName("петр"))
+        assertEquals("Федор", ChuvashNames.capitalizeIfName("федор"))
+        assertEquals("Матрена", ChuvashNames.capitalizeIfName("матрена"))
+        assertEquals("Нарспи", ChuvashNames.capitalizeIfName("нарспи"))
+        assertEquals("Сетнер", ChuvashNames.capitalizeIfName("сетнер"))
+        assertEquals("Ҫеҫпӗл", ChuvashNames.capitalizeIfName("ҫеҫпӗл"))
+        assertEquals("Алёна", ChuvashNames.capitalizeIfName("алёна"))
+        assertEquals("Семён", ChuvashNames.capitalizeIfName("семён"))
     }
 
     @Test
@@ -21,7 +30,7 @@ class ChuvashNamesTest {
         assertNull(ChuvashNames.capitalizeIfName("хула"))
         assertNull(ChuvashNames.capitalizeIfName("шкул"))
         assertNull(ChuvashNames.capitalizeIfName(""))
-        for (homonym in listOf("вера", "любовь", "надежда", "роман")) {
+        for (homonym in listOf("вера", "любовь", "надежда", "роман", "семен")) {
             assertFalse("Homonym '$homonym' must not be auto-capitalized", ChuvashNames.isName(homonym))
             assertNull(ChuvashNames.capitalizeIfName(homonym))
         }

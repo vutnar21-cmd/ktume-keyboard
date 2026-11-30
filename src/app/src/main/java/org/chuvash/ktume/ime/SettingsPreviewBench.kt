@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ internal fun SettingsTestFieldCard(
             OutlinedTextField(
                 value = value,
                 onValueChange = onValueChange,
+                maxLines = 3,
                 label = {
                     Text(
                         "Тестовое поле",
@@ -87,7 +89,8 @@ internal fun SettingsKeyboardPreview(
     prefs: KeyboardPreferences,
     palette: KeyboardPalette,
     testFieldValue: TextFieldValue,
-    onTestFieldChange: (TextFieldValue) -> Unit
+    onTestFieldChange: (TextFieldValue) -> Unit,
+    requestedLang: KeyboardLang? = null
 ) {
     val context = LocalContext.current
     val audioManager = remember(context) {
@@ -116,7 +119,12 @@ internal fun SettingsKeyboardPreview(
     // Автозамена в тестовом поле работает идентично сервису клавиатуры (включая имена и Enter)
     val autocorrect = remember { AutocorrectSession() }
     // Раскладка стенда живёт внутри KeyboardScreen; запоминаем её, чтобы автозамена знала язык
-    var previewLang by remember { mutableStateOf<KeyboardLang?>(null) }
+    var previewLang by rememberSaveable { mutableStateOf<KeyboardLang?>(null) }
+    LaunchedEffect(requestedLang, prefs.enabledLayouts) {
+        if (requestedLang != null && requestedLang.code in prefs.enabledLayouts) {
+            previewLang = requestedLang
+        }
+    }
     LaunchedEffect(prefs.autocorrectEnabled, prefs.autocorrectLangs) {
         AutocorrectEngine.sync(context, prefs)
     }
@@ -133,6 +141,7 @@ internal fun SettingsKeyboardPreview(
     ) {
         KeyboardScreen(
             prefs = prefs,
+            activeLang = previewLang,
             isPreview = true,
             shouldAutoCapitalize = KeyboardLayouts.shouldAutoCapitalize(
                 beforeCursor = beforeCursor,
@@ -146,7 +155,8 @@ internal fun SettingsKeyboardPreview(
             onCommitText = { committed ->
                 feedback()
                 val (curBefore, curAfter, hasSelection) = currentSlice()
-                val correction = if (!hasSelection) {
+                val inMiddleOfWord = curAfter.firstOrNull()?.isLetter() == true
+                val correction = if (!hasSelection && !inMiddleOfWord) {
                     AutocorrectEngine.findCorrection(autocorrect, latestPrefs, curBefore, committed, resolvePreviewLang())
                 } else {
                     autocorrect.cancelPending()
@@ -193,6 +203,17 @@ internal fun SettingsKeyboardPreview(
                     latestOnFieldChange(TextFieldValue(newBefore + curAfter, TextRange(newBefore.length)))
                 }
             },
+            onBackspaceRepeat = {
+                feedback()
+                autocorrect.cancelPending()
+                val (curBefore, curAfter, hasSelection) = currentSlice()
+                if (hasSelection) {
+                    latestOnFieldChange(TextFieldValue(curBefore + curAfter, TextRange(curBefore.length)))
+                } else if (curBefore.isNotEmpty()) {
+                    val newBefore = KeyboardLayouts.dropLastGrapheme(curBefore)
+                    latestOnFieldChange(TextFieldValue(newBefore + curAfter, TextRange(newBefore.length)))
+                }
+            },
             onDeleteWord = {
                 feedback()
                 autocorrect.cancelPending()
@@ -208,7 +229,8 @@ internal fun SettingsKeyboardPreview(
             onEnter = {
                 feedback()
                 val (curBefore, curAfter, hasSelection) = currentSlice()
-                val correction = if (!hasSelection) {
+                val inMiddleOfWord = curAfter.firstOrNull()?.isLetter() == true
+                val correction = if (!hasSelection && !inMiddleOfWord) {
                     AutocorrectEngine.findCorrection(autocorrect, latestPrefs, curBefore, "\n", resolvePreviewLang())
                 } else {
                     autocorrect.cancelPending()
@@ -227,7 +249,7 @@ internal fun SettingsKeyboardPreview(
             onMoveCursor = { delta ->
                 autocorrect.cancelPending()
                 val current = latestFieldValue
-                val nextCursor = (current.selection.max + delta).coerceIn(0, current.text.length)
+                val nextCursor = KeyboardLayouts.stepCursorByGrapheme(current.text, current.selection.max, delta)
                 latestOnFieldChange(current.copy(selection = TextRange(nextCursor)))
             },
             onShowImePicker = {

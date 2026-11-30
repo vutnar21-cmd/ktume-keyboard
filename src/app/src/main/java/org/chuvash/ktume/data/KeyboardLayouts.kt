@@ -69,11 +69,21 @@ enum class ChuvashLayoutPreset(
     }
 }
 
+/** Размеры и отступы ячеек попапа долгого нажатия (Long-Press), адаптированные под ширину экрана. */
+data class LongPressCellLayout(
+    val cellDp: Float,
+    val gapDp: Float,
+    val horizontalPadDp: Float,
+    val fontSizeSp: Float
+) {
+    val stepDp: Float get() = cellDp + gapDp
+}
+
 object KeyboardLayouts {
 
     /** Долгие варианты для всех цифр (0–9) и знаков препинания. */
     val digitAndSymbolLongPress: Map<String, List<String>> = mapOf(
-        "1" to listOf("¹", "½", "⅓", "¼", "⅕", "⅙", "⅛", "¡", "①"),
+        "1" to listOf("¹", "½", "⅓", "¼", "⅕", "⅙", "⅛"),
         "2" to listOf("²", "⅔", "⅖", "②", "„", "“"),
         "3" to listOf("³", "¾", "⅗", "⅜", "③", "№"),
         "4" to listOf("⁴", "⅘", "④", "$", "€", "£"),
@@ -82,13 +92,13 @@ object KeyboardLayouts {
         "7" to listOf("⁷", "⅞", "⑦", "&", "§"),
         "8" to listOf("⁸", "∞", "⑧", "*", "•"),
         "9" to listOf("⁹", "⑨", "(", "[", "{", "⟨"),
-        "0" to listOf("⁰", "∅", "°", "⓪", ")", "]", "}", "⟩"),
-        "." to listOf("-", "?", "!", "…", "—", "–", ":", ";", "«", "»", "„", "“"),
-        "," to listOf("-", ";", ":", "!", "?", "—", "«", "»", "'", "\""),
+        "0" to listOf("⁰", "∅", "°", "⓪", ")", "]", "}"),
+        "." to listOf("-", "?", "!", "…", "—", "–", ":"),
+        "," to listOf("-", ";", ":", "!", "?", "—", "«"),
         "-" to listOf("–", "—", "_", "±", "≈", "≠"),
-        "+" to listOf("±", "×", "÷", "=", "≈", "≠", "≤", "≥", "∞"),
-        "₽" to listOf("$", "€", "£", "¥", "₴", "₸", "₺", "₿", "¢"),
-        "$" to listOf("€", "₽", "£", "¥", "₴", "₸", "₺", "₿", "¢"),
+        "+" to listOf("±", "×", "÷", "=", "≈", "≠", "∞"),
+        "₽" to listOf("$", "€", "£", "¥", "₴", "₸", "₺"),
+        "$" to listOf("€", "₽", "£", "¥", "₴", "₸", "₺"),
         "%" to listOf("‰", "‱", "°", "℃"),
         "\"" to listOf("«", "»", "„", "“", "”", "‹", "›"),
         "'" to listOf("‘", "’", "‚", "‛", "`", "´"),
@@ -163,22 +173,22 @@ object KeyboardLayouts {
 
     /** Долгие варианты для латинской раскладки Latina (`a–z`). */
     val latinaLongPress: Map<String, List<String>> = mapOf(
-        "a" to listOf("ă", "ä", "á", "à", "â", "ã", "å", "ā", "ą", "æ"),
+        "a" to listOf("ă", "ä", "á", "à", "â", "ã", "å"),
         "b" to listOf("ß", "ɓ"),
         "c" to listOf("č", "ć", "ç", "ĉ", "ċ"),
         "d" to listOf("đ", "ď", "ð"),
-        "e" to listOf("ĕ", "é", "è", "ê", "ë", "ē", "ė", "ę", "ě", "ə"),
+        "e" to listOf("ĕ", "é", "è", "ê", "ë", "ē", "ė"),
         "g" to listOf("ğ", "ĝ", "ġ", "ģ"),
         "h" to listOf("ħ", "ĥ"),
-        "i" to listOf("í", "ì", "î", "ï", "ī", "į", "ı", "ј"),
+        "i" to listOf("í", "ì", "î", "ï", "ī", "į", "ı"),
         "j" to listOf("ĵ", "ј"),
         "l" to listOf("ł", "ľ", "ĺ", "ļ", "љ"),
         "n" to listOf("ñ", "ń", "ň", "ņ", "ŋ", "њ"),
-        "o" to listOf("ö", "ó", "ò", "ô", "õ", "ø", "œ", "ō", "ő"),
+        "o" to listOf("ö", "ó", "ò", "ô", "õ", "ø", "œ"),
         "r" to listOf("ř", "ŕ", "ŗ"),
         "s" to listOf("š", "ś", "ş", "ß", "ŝ", "ș"),
         "t" to listOf("ť", "ţ", "ț", "þ"),
-        "u" to listOf("ü", "ÿ", "ú", "ù", "û", "ū", "ů", "ű", "ų", "ŭ"),
+        "u" to listOf("ü", "ÿ", "ú", "ù", "û", "ū", "ů"),
         "y" to listOf("ÿ", "ý", "ŷ"),
         "z" to listOf("ž", "ź", "ż", "џ")
     )
@@ -336,7 +346,7 @@ object KeyboardLayouts {
             KeyboardLang.LATINA -> ('a'..'z').map { it.toString() } + listOf("ă", "ĕ", "ç", "ÿ", "-")
             KeyboardLang.GREEK -> listOf(
                 "α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "μ",
-                "ν", "ξ", "ο", "π", "ρ", "σ", "ς", "τ", "υ", "φ", "χ", "ψ", "ω"
+                "ν", "ξ", "ο", "π", "ρ", "σ", "ς", "τ", "υ", "φ", "χ", "ψ", "ω", "-"
             )
         }
     }
@@ -391,6 +401,30 @@ object KeyboardLayouts {
         return if (isRightSideKey(colFraction)) count - 1 else 0
     }
 
+    /** Адаптивные размеры ячеек Long-Press Popup, чтобы все [variantCount] вариантов влезли без обрезки. */
+    fun computeLongPressCellLayout(
+        variantCount: Int,
+        colFraction: Float,
+        screenWidthDp: Float
+    ): LongPressCellLayout {
+        if (variantCount <= 0 || screenWidthDp <= 0f) {
+            return LongPressCellLayout(36f, 4f, 6f, 18f)
+        }
+        val availDp = if (isRightSideKey(colFraction)) {
+            screenWidthDp * (colFraction + 0.08f).coerceAtMost(1f) - 8f
+        } else {
+            screenWidthDp * (1f - colFraction) - 8f
+        }
+        if (variantCount * 36f + (variantCount - 1) * 4f + 12f <= availDp) {
+            return LongPressCellLayout(36f, 4f, 6f, 18f)
+        }
+        val gapDp = if (variantCount >= 6) 2f else 3f
+        val padDp = 4f
+        val cellDp = ((availDp - padDp * 2f - (variantCount - 1) * gapDp) / variantCount).coerceIn(24f, 36f)
+        val fontSp = (18f * (cellDp / 36f)).coerceIn(14f, 18f)
+        return LongPressCellLayout(cellDp, gapDp, padDp, fontSp)
+    }
+
     /** Главный (1-й по частотности) символ из списка Long-Press (микро-метка и свайп вверх). */
     fun primaryLongPressVariant(variants: List<String>): String? = variants.firstOrNull()
 
@@ -416,6 +450,9 @@ object KeyboardLayouts {
 
     fun dropLastGrapheme(text: String): String =
         EditorTextLogic.dropLastGrapheme(text)
+
+    fun stepCursorByGrapheme(text: String, cursor: Int, delta: Int): Int =
+        EditorTextLogic.stepCursorByGrapheme(text, cursor, delta)
 
     fun extractCurrentWordBeforeCursor(beforeCursor: String): String =
         EditorTextLogic.extractCurrentWordBeforeCursor(beforeCursor)

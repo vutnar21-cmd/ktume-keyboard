@@ -4,15 +4,20 @@ import android.content.Context
 import android.util.Log
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * МОДУЛЬ: PreferencesRepository.kt
@@ -54,6 +59,12 @@ object PreferencesState {
 
     /** Личный словарь автозамены (нижний регистр): эти слова никогда не исправляются. Только на устройстве. */
     val personalWords = MutableStateFlow<Set<String>>(emptySet())
+
+    /** true, когда поле ввода запрашивает постоянный верхний регистр (`CAP_CHARACTERS`). */
+    val isCapCharacters = MutableStateFlow(false)
+
+    /** Счётчик внешних сдвигов курсора или выделения из редактора (`onUpdateSelection`). */
+    val externalSelectionVersion = MutableStateFlow(0)
 }
 
 private val Context.kesjeDataStore by preferencesDataStore(name = "kesje_keyboard_prefs_v3")
@@ -66,7 +77,10 @@ object PreferencesRepository {
     private var isLoaded = false
     @Volatile
     private var hasPendingUserUpdate = false
+    @Volatile
+    private var hasPendingPersonalWordsUpdate = false
     private val loadMutex = Any()
+    private val writeMutex = Mutex()
 
     private val _loaded = MutableStateFlow(false)
 
@@ -116,16 +130,43 @@ object PreferencesRepository {
 
     private fun rowsKey(lang: KeyboardLang) = stringPreferencesKey("custom_rows_v3_${lang.code}")
 
-    private fun serializeRows(rows: List<List<String>>): String =
+    internal fun serializeRows(rows: List<List<String>>): String =
         rows.joinToString(separator = "\n") { it.joinToString(separator = "\t") }
 
-    private fun deserializeRows(raw: String?, fallback: List<List<String>>): List<List<String>> {
+    internal fun deserializeRows(raw: String?, fallback: List<List<String>>): List<List<String>> {
         if (raw.isNullOrBlank()) return fallback
         val parsed = raw.split("\n").map { line ->
             if (line.isBlank()) emptyList() else line.split("\t").filter { it.isNotEmpty() }
         }.filter { it.isNotEmpty() }
-        return if (parsed.size in 3..4) parsed else fallback
+        return if (parsed.size in 3..4 && parsed.all { it.size in 4..12 }) parsed else fallback
     }
+
+    private fun defaultRowsFor(lang: KeyboardLang, preset: ChuvashLayoutPreset): List<List<String>> =
+        if (lang == KeyboardLang.CHUVASH) {
+            KeyboardLayouts.getDefaultRows(lang, preset)
+        } else {
+            KeyboardLayouts.getDefaultRows(lang)
+        }
+
+    internal fun resolveLoadedCustomRows(
+        lang: KeyboardLang,
+        rawPresetId: String?,
+        resolvedPreset: ChuvashLayoutPreset,
+        rawSavedRows: String?
+    ): List<List<String>> {
+        val defaultRows = defaultRowsFor(lang, resolvedPreset)
+        val parsed = deserializeRows(rawSavedRows, defaultRows)
+        if (lang == KeyboardLang.CHUVASH && rawPresetId == "full_28" && parsed.flatten().size == 28) {
+            return defaultRows
+        }
+        return parsed
+    }
+
+    internal fun shouldPersistCustomRows(
+        lang: KeyboardLang,
+        preset: ChuvashLayoutPreset,
+        rows: List<List<String>>?
+    ): Boolean = rows != null && rows != defaultRowsFor(lang, preset)
 
     private fun serializeRecentEmojis(emojis: List<String>): String =
         emojis.take(EmojiCatalog.MAX_RECENT_EMOJIS).joinToString(separator = "\t")
@@ -148,18 +189,18 @@ object PreferencesRepository {
                 if (savedLang != null && PreferencesState.activeLang.value == null) {
                     PreferencesState.activeLang.value = savedLang
                 }
-                p[KEY_PERSONAL_WORDS]?.let { saved ->
-                    PreferencesState.personalWords.value = saved + PreferencesState.personalWords.value
+                if (!hasPendingPersonalWordsUpdate) {
+                    p[KEY_PERSONAL_WORDS]?.let { saved ->
+                        if (!hasPendingPersonalWordsUpdate) {
+                            PreferencesState.personalWords.value = saved + PreferencesState.personalWords.value
+                        }
+                    }
                 }
                 if (hasPendingUserUpdate) return@launch
-                val preset = ChuvashLayoutPreset.resolve(p[KEY_CV_PRESET])
+                val rawPresetId = p[KEY_CV_PRESET]
+                val preset = ChuvashLayoutPreset.resolve(rawPresetId)
                 val customMap = KeyboardLang.entries.associateWith { lang ->
-                    val def = if (lang == KeyboardLang.CHUVASH) {
-                        KeyboardLayouts.getDefaultRows(lang, preset)
-                    } else {
-                        KeyboardLayouts.getDefaultRows(lang)
-                    }
-                    deserializeRows(p[rowsKey(lang)], def)
+                    resolveLoadedCustomRows(lang, rawPresetId, preset, p[rowsKey(lang)])
                 }
                 val defaults = KeyboardPreferences()
                 val loaded = KeyboardPreferences(
@@ -195,6 +236,8 @@ object PreferencesRepository {
                 if (!hasPendingUserUpdate) {
                     PreferencesState.preferences.value = loaded
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Не удалось прочитать настройки, используются значения по умолчанию", e)
                 synchronized(loadMutex) {
@@ -214,7 +257,11 @@ object PreferencesRepository {
         val appCtx = context.applicationContext
         scope.launch {
             try {
-                appCtx.kesjeDataStore.edit { p -> p[KEY_ACTIVE_LANG] = lang.code }
+                writeMutex.withLock {
+                    appCtx.kesjeDataStore.edit { p -> p[KEY_ACTIVE_LANG] = lang.code }
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Не удалось сохранить выбранную раскладку", e)
             }
@@ -225,16 +272,19 @@ object PreferencesRepository {
     fun addPersonalWord(context: Context, word: String) {
         val lower = word.trim().lowercase()
         if (lower.isEmpty() || lower in PreferencesState.personalWords.value) return
+        hasPendingPersonalWordsUpdate = true
         PreferencesState.personalWords.value = PreferencesState.personalWords.value + lower
         editPersonalWords(context) { it + lower }
     }
 
     fun removePersonalWord(context: Context, word: String) {
+        hasPendingPersonalWordsUpdate = true
         PreferencesState.personalWords.value = PreferencesState.personalWords.value - word
         editPersonalWords(context) { it - word }
     }
 
     fun clearPersonalWords(context: Context) {
+        hasPendingPersonalWordsUpdate = true
         PreferencesState.personalWords.value = emptySet()
         editPersonalWords(context) { emptySet() }
     }
@@ -243,9 +293,13 @@ object PreferencesRepository {
         val appCtx = context.applicationContext
         scope.launch {
             try {
-                appCtx.kesjeDataStore.edit { p ->
-                    p[KEY_PERSONAL_WORDS] = transform(p[KEY_PERSONAL_WORDS] ?: emptySet())
+                writeMutex.withLock {
+                    appCtx.kesjeDataStore.edit { p ->
+                        p[KEY_PERSONAL_WORDS] = transform(p[KEY_PERSONAL_WORDS] ?: emptySet())
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Не удалось сохранить личный словарь", e)
             }
@@ -271,40 +325,52 @@ object PreferencesRepository {
                 if (debounceDisk) {
                     delay(220L)
                 }
-                val latest = PreferencesState.preferences.value
                 try {
-                    appCtx.kesjeDataStore.edit { p ->
-                        p[KEY_PALETTE] = latest.paletteId
-                        p[KEY_CV_PRESET] = latest.chuvashPreset
-                        p[KEY_HEIGHT] = latest.keyHeightDp
-                        p[KEY_RADIUS] = latest.keyCornerRadiusDp
-                        p[KEY_GAP_H] = latest.keyGapHDp
-                        p[KEY_GAP_V] = latest.keyGapVDp
-                        p[KEY_FONT_SIZE] = latest.fontSizeSp
-                        p[KEY_BOTTOM_INSET] = latest.bottomInsetDp
-                        p[KEY_SOUND_VOLUME] = latest.soundVolumePercent
-                        p[KEY_LONG_PRESS] = latest.longPressDelayMs
-                        p[KEY_LAYOUTS] = latest.enabledLayouts
-                        p[KEY_NUM_ROW] = latest.showNumberRow
-                        p[KEY_SUB_LABELS] = latest.showSubLabels
-                        p[KEY_PRESS_POPUP] = latest.showKeyPressPopup
-                        p[KEY_COMPACT_LANDSCAPE] = latest.compactLandscape
-                        p[KEY_HEX_GRID] = latest.hexagonalGrid
-                        p[KEY_SOUND] = latest.soundEnabled
-                        p[KEY_VIBRATE] = latest.vibrationEnabled
-                        p[KEY_AUTO_CAP] = latest.autoCapitalize
-                        p[KEY_SWIPE_UP_FIRST] = latest.swipeUpFirstVariant
-                        p[KEY_DOUBLE_SPACE_COMMA] = latest.doubleSpaceComma
-                        p[KEY_SHOW_HYPHEN] = latest.showHyphenKey
-                        p[KEY_CURSOR_ARROWS] = latest.showCursorArrows
-                        p[KEY_AUTOCORRECT] = latest.autocorrectEnabled
-                        p[KEY_AUTOCORRECT_LANGS] = latest.autocorrectLangs
-                        p[KEY_AUTOCORRECT_LEARN] = latest.autocorrectLearnWords
-                        p[KEY_RECENT_EMOJIS] = serializeRecentEmojis(latest.recentEmojis)
-                        latest.customRowsByLang.forEach { (lang, rows) ->
-                            p[rowsKey(lang)] = serializeRows(rows)
+                    withContext(NonCancellable) {
+                        writeMutex.withLock {
+                            val latest = PreferencesState.preferences.value
+                            appCtx.kesjeDataStore.edit { p ->
+                                p[KEY_PALETTE] = latest.paletteId
+                                p[KEY_CV_PRESET] = latest.chuvashPreset
+                                p[KEY_HEIGHT] = latest.keyHeightDp
+                                p[KEY_RADIUS] = latest.keyCornerRadiusDp
+                                p[KEY_GAP_H] = latest.keyGapHDp
+                                p[KEY_GAP_V] = latest.keyGapVDp
+                                p[KEY_FONT_SIZE] = latest.fontSizeSp
+                                p[KEY_BOTTOM_INSET] = latest.bottomInsetDp
+                                p[KEY_SOUND_VOLUME] = latest.soundVolumePercent
+                                p[KEY_LONG_PRESS] = latest.longPressDelayMs
+                                p[KEY_LAYOUTS] = latest.enabledLayouts
+                                p[KEY_NUM_ROW] = latest.showNumberRow
+                                p[KEY_SUB_LABELS] = latest.showSubLabels
+                                p[KEY_PRESS_POPUP] = latest.showKeyPressPopup
+                                p[KEY_COMPACT_LANDSCAPE] = latest.compactLandscape
+                                p[KEY_HEX_GRID] = latest.hexagonalGrid
+                                p[KEY_SOUND] = latest.soundEnabled
+                                p[KEY_VIBRATE] = latest.vibrationEnabled
+                                p[KEY_AUTO_CAP] = latest.autoCapitalize
+                                p[KEY_SWIPE_UP_FIRST] = latest.swipeUpFirstVariant
+                                p[KEY_DOUBLE_SPACE_COMMA] = latest.doubleSpaceComma
+                                p[KEY_SHOW_HYPHEN] = latest.showHyphenKey
+                                p[KEY_CURSOR_ARROWS] = latest.showCursorArrows
+                                p[KEY_AUTOCORRECT] = latest.autocorrectEnabled
+                                p[KEY_AUTOCORRECT_LANGS] = latest.autocorrectLangs
+                                p[KEY_AUTOCORRECT_LEARN] = latest.autocorrectLearnWords
+                                p[KEY_RECENT_EMOJIS] = serializeRecentEmojis(latest.recentEmojis)
+                                val preset = ChuvashLayoutPreset.resolve(latest.chuvashPreset)
+                                for (lang in KeyboardLang.entries) {
+                                    val rows = latest.customRowsByLang[lang]
+                                    if (rows != null && shouldPersistCustomRows(lang, preset, rows)) {
+                                        p[rowsKey(lang)] = serializeRows(rows)
+                                    } else {
+                                        p.remove(rowsKey(lang))
+                                    }
+                                }
+                            }
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Не удалось сохранить настройки клавиатуры", e)
                 }

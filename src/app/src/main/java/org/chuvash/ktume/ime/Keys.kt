@@ -22,8 +22,11 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +46,7 @@ import kotlinx.coroutines.launch
 import org.chuvash.ktume.BuildConfig
 import org.chuvash.ktume.data.KeyboardLayouts
 import org.chuvash.ktume.data.KeyboardPreferences
+import org.chuvash.ktume.data.LongPressCellLayout
 import org.chuvash.ktume.ui.theme.KesjeFontFamily
 import org.chuvash.ktume.ui.theme.KeyboardPalette
 
@@ -123,7 +127,7 @@ internal fun rememberKeySurfaceModifier(
             }
         }
     } else {
-        val shape = RoundedCornerShape(cornerRadiusDp.dp)
+        val shape = remember(cornerRadiusDp) { RoundedCornerShape(cornerRadiusDp.dp) }
         val shadowMod = if (addShadow) Modifier.shadow(1.dp, shape) else Modifier
         shadowMod
             .clip(shape)
@@ -158,8 +162,15 @@ internal fun KeyButton(
     val primaryVariant = remember(variants) {
         KeyboardLayouts.primaryLongPressVariant(variants)
     }
+    val accessibleVariants = remember(variants, swipeLeftCommit) {
+        buildList {
+            addAll(variants.take(7))
+            if (swipeLeftCommit != null) add(swipeLeftCommit)
+        }.distinct()
+    }
     var showLongPressPopup by remember { mutableStateOf(false) }
     var showSwipeUpPreview by remember { mutableStateOf(false) }
+    var showSwipeLeftPreview by remember { mutableStateOf(false) }
     // Без ключей `remember`: жест в `pointerInput(colFraction)` не перезапускается при смене `variants`
     // (Shift, автозаглавная) и держит State из первой композиции. С ключами попап читал бы новый State,
     // а палец двигал бы старый — подсветка залипала на основном варианте. Индекс задаётся при срабатывании Long-Press.
@@ -176,9 +187,15 @@ internal fun KeyButton(
     val currentOnCommit by rememberUpdatedState(onCommit)
 
     val density = LocalDensity.current
-    // Ячейка Long-Press имеет размер 36 dp + зазор 4 dp = ровно 40 dp шага
-    val stepPx = with(density) { 40.dp.toPx() }
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width
+    val screenWidthDp = with(density) { if (windowWidthPx > 0) windowWidthPx.toDp().value else 360f }
+    val lpLayout = remember(displayedVariants.size, colFraction, screenWidthDp) {
+        KeyboardLayouts.computeLongPressCellLayout(displayedVariants.size, colFraction, screenWidthDp)
+    }
+    val stepPx = with(density) { lpLayout.stepDp.dp.toPx() }
+    val currentStepPx by rememberUpdatedState(stepPx)
     val swipeUpThresholdPx = with(density) { 20.dp.toPx() }
+    val swipeLeftThresholdPx = with(density) { 20.dp.toPx() }
     val cancelMovePx = with(density) { 28.dp.toPx() }
 
     val bg = if (isPressed) palette.accentBg.copy(alpha = 0.32f) else palette.keyBg
@@ -191,7 +208,7 @@ internal fun KeyButton(
         bg = bg,
         cornerRadiusDp = prefs.keyCornerRadiusDp,
         boardBg = palette.boardBg,
-        addShadow = true
+        addShadow = !isPressed
     )
 
     Box(
@@ -204,6 +221,14 @@ internal fun KeyButton(
                     currentOnCommit(currentLabel)
                     true
                 }
+                if (accessibleVariants.isNotEmpty()) {
+                    customActions = accessibleVariants.map { variant ->
+                        CustomAccessibilityAction(label = "Ввести $variant") {
+                            currentOnCommit(variant)
+                            true
+                        }
+                    }
+                }
             }
             .pointerInput(colFraction) {
                 coroutineScope {
@@ -212,12 +237,12 @@ internal fun KeyButton(
                         isPressed = true
                         var longPressTriggered = false
                         var swipeUpActive = false
-                        var totalDx = 0f
-                        var totalDy = 0f
+                        var swipeLeftActive = false
+                        var movedOut = false
 
                         val longPressJob = launch {
                             delay(currentLongPressMs.toLong().coerceIn(130L, 500L))
-                            if (!swipeUpActive && currentDisplayedVariants.isNotEmpty()) {
+                            if (!swipeUpActive && !swipeLeftActive && !movedOut && currentDisplayedVariants.isNotEmpty()) {
                                 longPressTriggered = true
                                 selectedVariantIndex = KeyboardLayouts.computeLongPressSelectedIndex(
                                     variants = currentDisplayedVariants,
@@ -234,22 +259,20 @@ internal fun KeyButton(
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                val change = event.changes.firstOrNull { it.id == down.id }
                                 if (change == null) {
                                     cancelled = true
                                     break
                                 }
-                                if (!change.pressed) {
-                                    if (change.isConsumed) cancelled = true
+                                if (!change.pressed && change.isConsumed) {
+                                    cancelled = true
                                     break
                                 }
                                 val dx = change.position.x - down.position.x
                                 val dy = change.position.y - down.position.y
-                                totalDx = dx
-                                totalDy = dy
 
                                 val canSwipeUp = currentSwipeUpEnabled && currentPrimaryVariant != null
-                                if (!longPressTriggered && canSwipeUp) {
+                                if (!longPressTriggered && !swipeLeftActive && !movedOut && canSwipeUp) {
                                     if (!swipeUpActive && KeyboardLayouts.isSwipeUpGesture(dx, dy, swipeUpThresholdPx)) {
                                         longPressJob.cancel()
                                         swipeUpActive = true
@@ -266,13 +289,39 @@ internal fun KeyButton(
                                     }
                                 }
 
-                                if (!longPressTriggered && !swipeUpActive && (abs(dx) > cancelMovePx || abs(dy) > cancelMovePx)) {
-                                    longPressJob.cancel()
+                                if (!longPressTriggered && !swipeUpActive && !movedOut && currentSwipeLeft != null) {
+                                    if (!swipeLeftActive && dx <= -swipeLeftThresholdPx && abs(dx) >= abs(dy) * 1.15f) {
+                                        longPressJob.cancel()
+                                        swipeLeftActive = true
+                                        showSwipeLeftPreview = true
+                                        currentOnGestureTick()
+                                        change.consume()
+                                    } else if (swipeLeftActive) {
+                                        if (dx > -(swipeLeftThresholdPx * 0.65f) || abs(dx) < abs(dy) * 0.9f) {
+                                            swipeLeftActive = false
+                                            showSwipeLeftPreview = false
+                                        } else {
+                                            change.consume()
+                                        }
+                                    }
+                                }
+
+                                if (!longPressTriggered && !swipeUpActive && !swipeLeftActive) {
+                                    if (abs(dx) > cancelMovePx || abs(dy) > cancelMovePx) {
+                                        longPressJob.cancel()
+                                    }
+                                    if (abs(dx) > size.width * 1.25f ||
+                                        dy > size.height * 1.25f ||
+                                        (!canSwipeUp && dy < -size.height * 1.25f)
+                                    ) {
+                                        movedOut = true
+                                        longPressJob.cancel()
+                                    }
                                 }
 
                                 if (longPressTriggered && currentDisplayedVariants.isNotEmpty()) {
                                     change.consume()
-                                    val shiftIdx = (dx / stepPx).roundToInt()
+                                    val shiftIdx = (dx / currentStepPx).roundToInt()
                                     val nextIdx = KeyboardLayouts.computeLongPressSelectedIndex(
                                         variants = currentDisplayedVariants,
                                         colFraction = colFraction,
@@ -283,11 +332,14 @@ internal fun KeyButton(
                                         currentOnGestureTick()
                                     }
                                 }
+
+                                if (!change.pressed) break
                             }
                         } finally {
                             longPressJob.cancel()
                             isPressed = false
                             showSwipeUpPreview = false
+                            showSwipeLeftPreview = false
                             // И при отмене корутины (перезапуск `pointerInput`): иначе окно попапа остаётся
                             // висеть над соседними клавишами и перехватывает их нажатия.
                             showLongPressPopup = false
@@ -302,9 +354,9 @@ internal fun KeyButton(
                             currentOnCommit(chosen)
                         } else if (swipeUpActive && currentPrimaryVariant != null) {
                             currentOnCommit(currentPrimaryVariant!!)
-                        } else if (currentSwipeLeft != null && totalDx < -cancelMovePx && abs(totalDx) > abs(totalDy)) {
+                        } else if (swipeLeftActive && currentSwipeLeft != null) {
                             currentOnCommit(currentSwipeLeft!!)
-                        } else {
+                        } else if (!movedOut) {
                             currentOnCommit(currentLabel)
                         }
                     }
@@ -319,10 +371,12 @@ internal fun KeyButton(
                 .then(visualModifier),
             contentAlignment = Alignment.Center
         ) {
-            if (prefs.showSubLabels && primaryVariant != null && !useHexShape) {
+            val showSwipeLeftHint = swipeLeftCommit != null && !prefs.showHyphenKey
+            val hideDuplicatePrimary = showSwipeLeftHint && primaryVariant == swipeLeftCommit
+            if (prefs.showSubLabels && primaryVariant != null && !useHexShape && !hideDuplicatePrimary) {
                 Text(
                     text = primaryVariant,
-                    color = palette.hintText.copy(alpha = 0.75f),
+                    color = palette.hintText,
                     fontFamily = KesjeFontFamily,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -335,7 +389,7 @@ internal fun KeyButton(
             if (swipeLeftCommit != null && !prefs.showHyphenKey) {
                 Text(
                     text = swipeLeftCommit,
-                    color = palette.hintText.copy(alpha = 0.75f),
+                    color = palette.hintText,
                     fontFamily = KesjeFontFamily,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -355,13 +409,20 @@ internal fun KeyButton(
                 softWrap = false
             )
 
-            val isSwipeArmed = showSwipeUpPreview && primaryVariant != null
+            val isSwipeUpArmed = showSwipeUpPreview && primaryVariant != null
+            val isSwipeLeftArmed = showSwipeLeftPreview && swipeLeftCommit != null
+            val isSwipeArmed = isSwipeUpArmed || isSwipeLeftArmed
             val showSinglePreview = !showLongPressPopup && (
                 isSwipeArmed || (prefs.showKeyPressPopup && isPressed)
             )
             if (showSinglePreview) {
+                val previewText = when {
+                    isSwipeUpArmed -> primaryVariant
+                    isSwipeLeftArmed -> swipeLeftCommit
+                    else -> label
+                }
                 KeyPressPreviewPopup(
-                    previewText = if (isSwipeArmed) primaryVariant else label,
+                    previewText = previewText,
                     isSwipeArmed = isSwipeArmed,
                     keyHeight = keyHeight,
                     density = density,
@@ -375,6 +436,7 @@ internal fun KeyButton(
                     selectedVariantIndex = selectedVariantIndex,
                     colFraction = colFraction,
                     keyHeight = keyHeight,
+                    cellLayout = lpLayout,
                     density = density,
                     palette = palette,
                     onDismiss = { showLongPressPopup = false }
@@ -435,6 +497,7 @@ private fun LongPressVariantsPopup(
     selectedVariantIndex: Int,
     colFraction: Float,
     keyHeight: Dp,
+    cellLayout: LongPressCellLayout,
     density: Density,
     palette: KeyboardPalette,
     onDismiss: () -> Unit
@@ -458,8 +521,8 @@ private fun LongPressVariantsPopup(
                 .clip(RoundedCornerShape(14.dp))
                 .background(palette.popupBg)
                 .border(1.5.dp, palette.accentBg.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = cellLayout.horizontalPadDp.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(cellLayout.gapDp.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val activeIdx = selectedVariantIndex.coerceIn(0, displayedVariants.lastIndex)
@@ -467,7 +530,7 @@ private fun LongPressVariantsPopup(
                 val isSelected = idx == activeIdx
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(cellLayout.cellDp.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (isSelected) palette.accentBg else palette.keyBg),
                     contentAlignment = Alignment.Center
@@ -476,8 +539,10 @@ private fun LongPressVariantsPopup(
                         text = variant,
                         color = if (isSelected) palette.accentText else palette.keyText,
                         fontFamily = KesjeFontFamily,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = cellLayout.fontSizeSp.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

@@ -97,7 +97,7 @@ class Autocorrector(
             val total = dict.trie.totalCount.coerceAtLeast(1L).toDouble()
             val bonus = if (dict.lang == activeLang) tuning.activeLangBonus else 0.0
             for (m in dict.trie.search(lower, maxCost, costs)) {
-                if (m.count < MIN_CANDIDATE_COUNT || (dict.lang == "ru" && isOffensive(m.word))) continue
+                if (m.count < MIN_CANDIDATE_COUNT || isOffensive(m.word)) continue
                 val score = ln(m.count / total) - tuning.costWeight * m.cost + bonus
                 val prev = best[m.word]
                 if (prev == null || score > prev.score) best[m.word] = Scored(m.word, dict.lang, score)
@@ -110,7 +110,8 @@ class Autocorrector(
         val runnerUp = ranked.getOrNull(1)
         if (runnerUp != null && top.score - runnerUp.score < tuning.minMargin) return null
         val replacement = when (caseShape) {
-            CaseShape.LOWER -> ChuvashNames.capitalizeIfName(top.word) ?: top.word
+            CaseShape.LOWER ->
+                if (top.word in personalWords) top.word else ChuvashNames.capitalizeIfName(top.word) ?: top.word
             CaseShape.TITLE -> applyCase(top.word, CaseShape.TITLE)
         }
         return Correction(typed, replacement, top.lang)
@@ -139,9 +140,9 @@ class Autocorrector(
          * (с типичными приставками), чтобы не задеть «страхуют», «корабля», «мандарин».
          */
         private val OFFENSIVE = Regex(
-            "^(?:на|по|за|от|до|вы|о|об|ни|при|рас|раз)?ху[йяеёию]|пизд|" +
-                "^(?:за|вы|у|по|от|на|при|раз|об|до|съ|въ|подъ|недо)?[её]б[аиуоеыняёлщ]|" +
-                "^бля|пид[оа]р|^муда[кч]|шлюх|залуп|гандон"
+            "^(?:на|по|за|от|до|вы|о|об|ни|при|рас|раз)?ху[йяеёию]|^аху[йяеёию]|пизд|" +
+                "^(?:за|вы|у|по|от|на|при|раз|об|до|съ|въ|подъ|разъ|объ|отъ|недо)?[её]б[аиуоеыняёлщ]|" +
+                "^бля(?:д|т|$)|пид[оа]р|^муда[кч]|шлюх|залуп|гандон"
         )
 
         fun isOffensive(word: String): Boolean = OFFENSIVE.containsMatchIn(word)
@@ -215,6 +216,6 @@ class Autocorrector(
             return word
         }
 
-        private val TECH_CHARS = setOf('@', '#', '/', '\\', '_', '=', '&', '%', '+', '<', '>', '*', '~', '|', '$')
+        private val TECH_CHARS = setOf('@', '#', '/', '\\', '_', '=', '&', '%', '+', '<', '>', '*', '~', '|', '$', '.', ':')
     }
 }

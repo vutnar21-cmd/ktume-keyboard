@@ -2,7 +2,6 @@ package org.chuvash.ktume.ime
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -15,13 +14,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -82,7 +89,20 @@ internal fun PalettePreviewCard(
                 color = if (isSelected) item.accentBg else item.hintText.copy(alpha = 0.35f),
                 shape = RoundedCornerShape(14.dp)
             )
-            .clickable { onSelect() }
+            .selectable(
+                selected = isSelected,
+                role = Role.RadioButton,
+                onClick = onSelect
+            )
+            .clearAndSetSemantics {
+                role = Role.RadioButton
+                selected = isSelected
+                contentDescription = item.title
+                onClick(label = item.title) {
+                    onSelect()
+                    true
+                }
+            }
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
@@ -219,7 +239,12 @@ internal fun ChuvashPresetOptionCard(
                 color = if (isSelected) palette.accentBg else palette.hintText.copy(alpha = 0.25f),
                 shape = RoundedCornerShape(12.dp)
             )
-            .clickable(onClick = onClick)
+            .selectable(
+                selected = isSelected,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
+            .semantics(mergeDescendants = true) {}
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
@@ -266,58 +291,68 @@ internal fun KeyboardHeightPresetSelector(
             fontSize = 11.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        val baseDensity = LocalDensity.current
+        CompositionLocalProvider(
+            LocalDensity provides Density(
+                density = baseDensity.density,
+                fontScale = baseDensity.fontScale.coerceAtMost(1.15f)
+            )
         ) {
-            KeyboardHeightPreset.entries.forEach { preset ->
-                val isSelected = activePreset == preset
-                val heightLabel = "${preset.keyHeightDp.roundToInt()}"
-                Surface(
-                    color = if (isSelected) palette.accentBg.copy(alpha = 0.18f) else palette.boardBg,
-                    shape = RoundedCornerShape(11.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(11.dp))
-                        .border(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) palette.accentBg else palette.hintText.copy(alpha = 0.25f),
-                            shape = RoundedCornerShape(11.dp)
-                        )
-                        .selectable(
-                            selected = isSelected,
-                            role = Role.RadioButton,
-                            onClick = { onSelectPreset(preset) }
-                        )
-                        .semantics {
-                            contentDescription = "${preset.title}, $heightLabel dp"
-                        }
-                ) {
-                    Column(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                KeyboardHeightPreset.entries.forEach { preset ->
+                    val isSelected = activePreset == preset
+                    val heightLabel = "${preset.keyHeightDp.roundToInt()}"
+                    Surface(
+                        color = if (isSelected) palette.accentBg.copy(alpha = 0.18f) else palette.boardBg,
+                        shape = RoundedCornerShape(11.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp, horizontal = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .weight(1f)
+                            .clip(RoundedCornerShape(11.dp))
+                            .border(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) palette.accentBg else palette.hintText.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(11.dp)
+                            )
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton,
+                                onClick = { onSelectPreset(preset) }
+                            )
+                            .semantics {
+                                contentDescription = "${preset.title}, $heightLabel dp"
+                            }
                     ) {
-                        Text(
-                            text = heightLabel,
-                            color = if (isSelected) palette.accentBg else palette.keyText,
-                            fontFamily = KesjeFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = preset.badge,
-                            color = if (isSelected) palette.keyText else palette.hintText,
-                            fontFamily = KesjeFontFamily,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp, horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = heightLabel,
+                                color = if (isSelected) palette.accentBg else palette.keyText,
+                                fontFamily = KesjeFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = preset.badge,
+                                color = if (isSelected) palette.keyText else palette.hintText,
+                                fontFamily = KesjeFontFamily,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

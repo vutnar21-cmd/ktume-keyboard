@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -46,10 +47,12 @@ internal fun BackspaceKey(
     gapPadH: Dp = 0.dp,
     gapPadV: Dp = 0.dp,
     onTapBackspace: () -> Unit,
-    onSwipeDeleteWord: () -> Unit
+    onSwipeDeleteWord: () -> Unit,
+    onRepeatBackspace: () -> Unit = onTapBackspace
 ) {
     val currentOnTap by rememberUpdatedState(onTapBackspace)
     val currentOnSwipeWord by rememberUpdatedState(onSwipeDeleteWord)
+    val currentOnRepeat by rememberUpdatedState(onRepeatBackspace)
     val density = LocalDensity.current
     val swipeWordPx = with(density) { 34.dp.toPx() }
     var isPressed by remember { mutableStateOf(false) }
@@ -88,7 +91,7 @@ internal fun BackspaceKey(
                         val repeatJob = launch {
                             delay(380L)
                             while (isActive && !swipedWord) {
-                                currentOnTap()
+                                currentOnRepeat()
                                 repeatCount++
                                 delay(65L)
                             }
@@ -99,13 +102,13 @@ internal fun BackspaceKey(
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                val change = event.changes.firstOrNull { it.id == down.id }
                                 if (change == null) {
                                     cancelled = true
                                     break
                                 }
-                                if (!change.pressed) {
-                                    if (change.isConsumed) cancelled = true
+                                if (!change.pressed && change.isConsumed) {
+                                    cancelled = true
                                     break
                                 }
                                 val dx = change.position.x - down.position.x
@@ -115,6 +118,7 @@ internal fun BackspaceKey(
                                     repeatJob.cancel()
                                     currentOnSwipeWord()
                                 }
+                                if (!change.pressed) break
                             }
                         } finally {
                             repeatJob.cancel()
@@ -158,6 +162,8 @@ internal fun SpecialKey(
     customHeight: Dp? = null,
     gapPadH: Dp = 0.dp,
     gapPadV: Dp = 0.dp,
+    stateDesc: String? = null,
+    longClickLabel: String = "Дополнительные действия",
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
     overlayContent: @Composable BoxScope.() -> Unit = {}
@@ -209,18 +215,19 @@ internal fun SpecialKey(
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = a11yLabel
+                if (stateDesc != null) stateDescription = stateDesc
                 onClick(label = a11yLabel) {
                     currentOnClick()
                     true
                 }
                 if (onLongClick != null) {
-                    onLongClick(label = "Меню раскладок") {
+                    onLongClick(label = longClickLabel) {
                         currentOnLongClick?.invoke()
                         true
                     }
                 }
             }
-            .pointerInput(label, iconType, onLongClick != null) {
+            .pointerInput(Unit) {
                 coroutineScope {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -242,13 +249,13 @@ internal fun SpecialKey(
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                val change = event.changes.firstOrNull { it.id == down.id }
                                 if (change == null) {
                                     cancelled = true
                                     break
                                 }
-                                if (!change.pressed) {
-                                    if (change.isConsumed) cancelled = true
+                                if (!change.pressed && change.isConsumed) {
+                                    cancelled = true
                                     break
                                 }
                                 val dx = change.position.x - down.position.x
@@ -257,6 +264,7 @@ internal fun SpecialKey(
                                     movedOut = true
                                     lpJob?.cancel()
                                 }
+                                if (!change.pressed) break
                             }
                         } finally {
                             lpJob?.cancel()
@@ -290,7 +298,9 @@ internal fun SpecialKey(
                     color = fg,
                     fontFamily = KesjeFontFamily,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
             overlayContent()
@@ -316,6 +326,7 @@ internal fun SpacebarKey(
     var isPressed by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
+    val dragStartPx = with(density) { 16.dp.toPx() }
     val cursorStepPx = with(density) { 10.dp.toPx() }
     val bg = if (isPressed) palette.accentBg.copy(alpha = 0.30f) else palette.keyBg
     val surfaceMod = rememberKeySurfaceModifier(
@@ -323,7 +334,7 @@ internal fun SpacebarKey(
         bg = bg,
         cornerRadiusDp = prefs.keyCornerRadiusDp,
         boardBg = palette.boardBg,
-        addShadow = true
+        addShadow = !isPressed
     )
 
     Box(
@@ -337,7 +348,7 @@ internal fun SpacebarKey(
                     true
                 }
             }
-            .pointerInput(lang) {
+            .pointerInput(Unit) {
                 coroutineScope {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -349,19 +360,20 @@ internal fun SpacebarKey(
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                val change = event.changes.firstOrNull { it.id == down.id }
                                 if (change == null) {
                                     cancelled = true
                                     break
                                 }
-                                if (!change.pressed) {
-                                    if (change.isConsumed && !draggingCursor) cancelled = true
+                                if (!change.pressed && change.isConsumed) {
+                                    cancelled = true
                                     break
                                 }
                                 val totalDx = change.position.x - down.position.x
                                 val totalDy = change.position.y - down.position.y
-                                if (!draggingCursor && abs(totalDx) >= cursorStepPx && abs(totalDx) > abs(totalDy)) {
+                                if (!draggingCursor && change.pressed && abs(totalDx) >= dragStartPx && abs(totalDx) > abs(totalDy)) {
                                     draggingCursor = true
+                                    lastAnchorX = change.position.x
                                 }
                                 if (draggingCursor) {
                                     change.consume()
@@ -378,6 +390,7 @@ internal fun SpacebarKey(
                                         lastAnchorX -= steps * cursorStepPx
                                     }
                                 }
+                                if (!change.pressed) break
                             }
                         } finally {
                             isPressed = false
@@ -403,7 +416,9 @@ internal fun SpacebarKey(
                 color = palette.hintText,
                 fontFamily = KesjeFontFamily,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
