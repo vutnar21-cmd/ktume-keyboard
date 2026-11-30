@@ -1,0 +1,4 @@
+- Step-by-step keyboard activation banner in Settings
+- Fixed multitouch, fast swipes, Backspace repeat, and wide Long-Press popups
+- Restored Chuvash diacritics at word start and improved name capitalization
+- WCAG palette contrast, TalkBack actions, edge-to-edge, Android 17 nav bar, and large fontScale support
