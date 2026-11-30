@@ -52,13 +52,13 @@ function Resolve-Jdk21Home {
         }
     }
 
+    if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin\java.exe"))) {
+        return $env:JAVA_HOME
+    }
+
     $fallbackJdk = "C:/Program Files/COMSOL/COMSOL64/Multiphysics/java/win64/jre"
     if (Test-Path (Join-Path $fallbackJdk "bin\java.exe")) {
         return $fallbackJdk
-    }
-
-    if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin\java.exe"))) {
-        return $env:JAVA_HOME
     }
 
     Fail "JDK 21 not found. Set org.gradle.java.home in ~/.gradle/gradle.properties or JAVA_HOME."
@@ -154,6 +154,37 @@ try {
         Fail "Missing src/keystore.properties (and KESJE_KEYSTORE_PATH is not set). Copy src/keystore.properties.example to src/keystore.properties and fill it in first."
     }
 
+    $configuredStorePath = $null
+    $storePathSource = $null
+    if (Test-Path $keystorePropsPath) {
+        foreach ($line in [System.IO.File]::ReadAllLines($keystorePropsPath, [System.Text.Encoding]::UTF8)) {
+            if ($line -match '^\s*[#!]') { continue }
+            if ($line -match '^\s*storeFile\s*=\s*(.+)$') {
+                $val = ($Matches[1].Trim() -replace '\\:', ':') -replace '\\\\', '\'
+                if ($val) {
+                    $configuredStorePath = $val
+                    $storePathSource = "storeFile in src/keystore.properties"
+                }
+                break
+            }
+        }
+    }
+    if (-not $configuredStorePath -and $env:KESJE_KEYSTORE_PATH) {
+        $configuredStorePath = $env:KESJE_KEYSTORE_PATH.Trim()
+        $storePathSource = "KESJE_KEYSTORE_PATH"
+    }
+    if (-not $configuredStorePath) {
+        Fail "Missing non-empty storeFile in src/keystore.properties (and KESJE_KEYSTORE_PATH is not set)."
+    }
+    $resolvedKeystorePath = if ([System.IO.Path]::IsPathRooted($configuredStorePath)) {
+        $configuredStorePath
+    } else {
+        Join-Path $gradleRoot $configuredStorePath
+    }
+    if (-not (Test-Path -LiteralPath $resolvedKeystorePath -PathType Leaf)) {
+        Fail "Keystore (.jks) file not found at '$resolvedKeystorePath' (configured via $storePathSource)."
+    }
+
     $ruChangelogPath = Join-Path $gradleRoot "fastlane\metadata\android\ru-RU\changelogs\$versionCode.txt"
     $enChangelogPath = Join-Path $gradleRoot "fastlane\metadata\android\en-US\changelogs\$versionCode.txt"
 
@@ -235,6 +266,7 @@ try {
     if (-not $SkipChecks) {
         $gradleTasks.Add("testDebugUnitTest")
         $gradleTasks.Add("lintDebug")
+        $gradleTasks.Add("lintRelease")
     }
     $gradleTasks.Add("assembleRelease")
     if ($BuildBundle) {

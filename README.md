@@ -118,7 +118,7 @@ ktume-keyboard/
 │   │       │       ├── ui/theme/ThemePalettes.kt
 │   │       │       ├── data/                   # модели, раскладки, Unicode-логика, эмодзи, data/autocorrect/
 │   │       │       └── ime/                    # KesjeImeService, KeyboardScreen, клавиши, тулбар и 5 вкладок настроек
-│   │       └── test/java/org/chuvash/ktume/    # 54 JVM unit-теста
+│   │       └── test/java/org/chuvash/ktume/    # 68 JVM unit-тестов
 │   ├── fastlane/metadata/android/    # Карточка для магазинов: описания, иконка, скриншоты, changelogs/<versionCode>.txt
 │   ├── gradle/                       # Gradle Wrapper (9.8.2)
 │   ├── build.gradle.kts              # AGP 9.5.0, Kotlin 2.4.21 (built-in + compose-плагин)

@@ -195,18 +195,20 @@ python tools/dictionaries/build_dictionaries.py
 
 ## 8. Тестирование и калибровка порогов
 
-Автозамена покрыта двумя наборами unit-тестов (`src/app/src/test/java/org/chuvash/ktume/data/autocorrect/`):
+Автозамена покрыта тремя наборами unit-тестов (`src/app/src/test/java/org/chuvash/ktume/data/autocorrect/`):
 
-1. **[`AutocorrectorTest.kt`](../src/app/src/test/java/org/chuvash/ktume/data/autocorrect/AutocorrectorTest.kt) (15 тестов):**
+1. **[`AutocorrectorTest.kt`](../src/app/src/test/java/org/chuvash/ktume/data/autocorrect/AutocorrectorTest.kt):**
    - точность структуры `WordTrie` и всех 4 видов правок Дамерау–Левенштейна;
    - приоритет соседних клавиш раскладки и чувашских надстрочных знаков (`TypoCostModel`);
    - сохранение регистра (`превет → привет`, `Превет → Привет`, `ПРЕВЕТ → null`);
    - неприкосновенность известных слов чувашского, русского и личного словарей;
    - работа порога `minGain` против редких кандидатов;
    - фильтр обсценной лексики, политика полей `isFieldAllowed` и сессия отката `AutocorrectSession`.
-2. **[`AutocorrectDictionaryTest.kt`](../src/app/src/test/java/org/chuvash/ktume/data/autocorrect/AutocorrectDictionaryTest.kt) (7 тестов на реальных `cv.tsv` и `ru.tsv`):**
+2. **[`AutocorrectDictionaryTest.kt`](../src/app/src/test/java/org/chuvash/ktume/data/autocorrect/AutocorrectDictionaryTest.kt)** (проверка на реальных `cv.tsv` и `ru.tsv`):
    - исправление реальных русских и чувашских опечаток;
    - проверка, что тысячи частых чувашских и русских слов никогда не искажаются при наборе на любой раскладке;
    - замер скорости поиска (укладывается в бюджет времени реального ввода);
    - оценка доли ложных срабатываний на отложенной выборке редких форм (`cv_holdout.tsv`, `ru_holdout.tsv`);
    - сетка калибровки параметров `reportTuningGrid` (запускается при установленной переменной окружения `KTUME_TUNING=1`).
+3. **[`AutocorrectEngineTest.kt`](../src/app/src/test/java/org/chuvash/ktume/data/autocorrect/AutocorrectEngineTest.kt):**
+   - выбор активного корректора для языка раскладки с учётом `autocorrectLangs` и поддерживаемых языков (`resolveCorrectorForLang`).

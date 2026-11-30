@@ -21,6 +21,7 @@ import collections
 import hashlib
 import re
 import sys
+import unicodedata
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -79,6 +80,7 @@ def sha256(path: Path) -> str:
 
 
 def normalize_token(token: str) -> str:
+    token = unicodedata.normalize("NFC", token)
     if CYRILLIC.search(token):
         token = token.translate(FALSE_LATIN)
     return token.lower()
@@ -95,6 +97,7 @@ def count_chuvash(paths: list[Path]) -> collections.Counter:
             for text in batch.column(0).to_pylist():
                 if not text:
                     continue
+                text = unicodedata.normalize("NFC", text)
                 for token in TOKEN.findall(text):
                     word = normalize_token(token)
                     if CV_WORD.match(word):
@@ -234,7 +237,7 @@ def main() -> None:
             "Источник: alexantonov/chuvash_mono (https://huggingface.co/datasets/alexantonov/chuvash_mono), CC0-1.0.",
             f"Изменения: только кириллица, нижний регистр, частота >= {cv_cutoff}, {len(cv_selected)} слов;",
             f"убраны написания без ӑӗҫӳ, если вариант со знаками чаще в {CV_VARIANT_RATIO} раз и более.",
-            "Сборка: scripts/dictionaries/build_dictionaries.py; "
+            "Сборка: tools/dictionaries/build_dictionaries.py; "
             + ", ".join(f"{p.name} sha256={sha256(p)[:16]}" for p in cv_paths),
         ],
     )
@@ -253,7 +256,7 @@ def main() -> None:
             "Источник: hermitdave/FrequencyWords, OpenSubtitles 2018 (https://github.com/hermitdave/FrequencyWords),",
             "лицензия CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Изменения: только кириллица,",
             f"нижний регистр, частота >= {ru_selected[-1][1]}, {len(ru_selected)} слов.",
-            f"Сборка: scripts/dictionaries/build_dictionaries.py; {ru_path.name} sha256={sha256(ru_path)[:16]}",
+            f"Сборка: tools/dictionaries/build_dictionaries.py; {ru_path.name} sha256={sha256(ru_path)[:16]}",
         ],
     )
     print(f"cv: {len(cv)} уникальных форм, в словаре {len(cv_selected)} (частота >= {cv_cutoff})", file=sys.stderr)
